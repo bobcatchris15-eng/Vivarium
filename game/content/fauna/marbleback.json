@@ -4,7 +4,7 @@
   "medium": "terrestrial",
   "guild": "terrestrial_grazer_detritivore",
   "role": "Armoured terrestrial detritivore of humid litter and rotting vegetation.",
-  "description": "Overlapping stone-patterned plates protect a many-legged litter grazer that curls tightly when disturbed.",
+  "description": "Overlapping cream-and-jade serpentine plates veined in kintsugi gold protect a many-legged litter grazer that curls tightly when disturbed.",
   "habitat": {
     "moisture": {
       "optimum": 0.62,
@@ -91,13 +91,13 @@
   "visual": {
     "model": "isopod",
     "baseColor": [
-      0.27,
-      0.28,
-      0.3
+      0.64,
+      0.65,
+      0.56
     ],
     "ornamentColor": [
+      0.3,
       0.5,
-      0.47,
       0.4
     ],
     "animation": {

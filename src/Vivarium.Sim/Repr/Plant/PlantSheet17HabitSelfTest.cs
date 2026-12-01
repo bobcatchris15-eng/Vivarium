@@ -23,18 +23,24 @@ public sealed class PlantSheet17HabitSelfTest : IReprSelfTest
             var jaws = plan.Items.Where(o => o.IsBlade && plan.Shapes[o.ShapeId].Name == "snaptrap_jaw").ToArray();
             if (jaws.Length < 12 || jaws.GroupBy(o => o.Parent).Any(g => g.Count() != 2)) return "latchjaw jaws are not paired";
             var bloom = plan.Items.Single(o => o.Type == OrganType.Flower && plan.Shapes[o.ShapeId].Name == "snaptrap_trumpet");
-            // The trumpet may sit on a short Continuous neck chain welded to the column
-            // top (gradual funnel join); the column itself must still be thick and the
-            // trap arms direct children of it.
-            int colIdx = bloom.Parent;
-            while (colIdx >= 0 && (plan.Items[colIdx].Flags & OrganFlags.Continuous) != 0 && plan.Items[colIdx].Parent >= 0)
-                colIdx = plan.Items[colIdx].Parent;
-            var column = plan.Items[colIdx];
-            if (column.R0 < .08 || column.R1 < .05 || bloom.AttachT < .99)
-                return "latchjaw flower is not terminal on a thick column";
-            var arms = jaws.Select(o => plan.Items[o.Parent]).ToArray();
-            if (arms.Any(o => o.Parent != colIdx) || arms.Min(o => o.AttachT) > .15 || arms.Max(o => o.AttachT) < .8)
-                return "latchjaw traps do not span the column";
+            // Thick tapering continuous column bearing staggered short lateral arms with paired
+            // hinged crimson jaws fringed by pale-ivory cilia, plus a scalloped terminal trumpet.
+            var colTop = plan.Items[bloom.Parent];
+            if (bloom.Parent < 0 || colTop.Parent < 0 || bloom.AttachT < .99)
+                return "latchjaw flower is not terminal on its column";
+            var colBot = plan.Items[colTop.Parent];
+            if ((colTop.Flags & OrganFlags.Continuous) == 0 || (colBot.Flags & OrganFlags.Continuous) == 0
+                || colBot.R0 < 0.10 || colTop.R1 < 0.045)
+                return "latchjaw column lacks thick continuous Brussels-sprout proportions";
+            var arms = jaws.Select(o => plan.Items[o.Parent]).Distinct().ToArray();
+            if (arms.Length < 10 || arms.Any(o => (o.Parent != colTop.Gen && o.Parent != colBot.Gen) || o.R0 <= o.R1 || (o.P1 - o.P0).Length <= 0.08))
+                return "latchjaw traps must sit on short tapered arms along the column";
+            double minArmY = arms.Min(o => o.P0.Y), maxArmY = arms.Max(o => o.P0.Y);
+            if (minArmY > 0.25 || maxArmY < 0.62)
+                return "latchjaw trap arms must span lower to upper column";
+            int ciliaCount = plan.Items.Count(o => o.Type == OrganType.Axis && o.Tissue == Tissue.PaleFungal && jaws.Any(j => j.Parent == o.Parent));
+            if (ciliaCount < 120)
+                return "latchjaw traps lack explicit pale-ivory marginal cilia";
             var trumpetMesh = PlantCompiler.BuildShapeMesh(flower, 0);
             if (trumpetMesh.Positions.Any(v => !float.IsFinite(v)) || trumpetMesh.Normals.Any(v => !float.IsFinite(v)))
                 return "invalid latchjaw trumpet surface";

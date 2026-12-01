@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using Godot;
 using Vivarium.Game.App;
 using Vivarium.Sim.Core;
+using Vivarium.Sim.Flora;
+using Vivarium.Sim.Content;
 using Vivarium.Sim.Repr;
 using Vivarium.Sim.Repr.Plant;
 using Vivarium.Repr;
@@ -21,7 +23,7 @@ public partial class FloraRenderer
     private readonly Queue<GraphInput> _graphQueue = new();
     private Task<(GraphInput Input, PlantDescriptor Plant)>? _graphTask;
     private int _graphEpoch, _graphTaskEpoch;
-    private int _graphScanIndex = -1, _graphFloraVersion = -1, _graphTerrain = -1, _graphProps = -1;
+    private int _graphScanIndex = -1, _graphFloraVersion = -1, _graphDeadVersion = -1, _graphTerrain = -1, _graphProps = -1;
     private long _graphTick = -1;
     private bool _graphScanned;
     private string? _graphError;
@@ -31,8 +33,10 @@ public partial class FloraRenderer
         ["glowbriar"] = PlantDemoKit.Generator("glowbriar"), ["moonfern"] = PlantDemoKit.Generator("moonfern"),
         ["shadebell"] = PlantDemoKit.Generator("shadebell")
     };
+    private readonly record struct GraphDecay(DeadPlantStage Stage, int Phase, double Heading, double GroundPitch);
     private readonly record struct GraphInput(ulong Seed, ulong Id, string Species, double X, double Y, double Z,
-        int Age, int Biomass, int Health, double Yaw, Vec3 SupportNormal, GraphAxisSegment[]? Segments, double WaterDepth);
+        int Age, int Biomass, int Health, double Yaw, Vec3 SupportNormal, GraphAxisSegment[]? Segments,
+        double WaterDepth, GraphDecay? Decay = null);
 
     // Arrays belong to a scan snapshot; compare their values, not their identities.
     private static bool SameGraphInput(GraphInput a, GraphInput b) =>
@@ -49,6 +53,7 @@ public partial class FloraRenderer
     public string GraphPlantsDiagnostics => $"enabled={GraphPlantsEnabled} scanned={_graphScanned} plants={_graphInputs.Count} queued={_graphQueue.Count} working={_graphTask != null} chunks={_graphPlants?.ChunkCount ?? 0} pending={_graphPlants?.PendingBuilds ?? 0} error={_graphError ?? "none"}";
     private bool GraphStartupReady => !GraphPlantsEnabled || (_graphScanned && _graphScanIndex < 0 && _graphQueue.Count == 0 && _graphTask == null && _graphError == null);
     private bool GraphOwns(string species) => GraphPlantsEnabled && PlantGraphCatalog.Supports(species);
+    private bool GraphOwnsDead(string species) => GraphOwns(species);
 
     private void GraphBuild()
     {
@@ -56,7 +61,7 @@ public partial class FloraRenderer
         GraphDescriptorsPublished = 0;
         _graphTask = null; _graphQueue.Clear(); _graphInputs.Clear(); _graphSeen.Clear(); _graphPublished.Clear();
         _graphScanIndex = -1; _graphScanned = false; _graphError = null;
-        _graphFloraVersion = _graphTerrain = _graphProps = -1; _graphTick = -1;
+        _graphFloraVersion = _graphDeadVersion = _graphTerrain = _graphProps = -1; _graphTick = -1;
         if (_graphPlants != null && IsInstanceValid(_graphPlants)) _graphPlants.QueueFree();
         _graphPlants = null; _graphMaterials.Clear();
         bool review = Main.UserArgs.Any(arg => arg.EndsWith("-review", StringComparison.Ordinal));
@@ -93,9 +98,58 @@ public partial class FloraRenderer
                 leaves.SetShaderParameter("plant_stiffness", stiff);
                 leaves.SetShaderParameter("wind_strength", wind);
             }
+            if (sp.PostLife?.DeadColor is { Length: >= 3 } dead)
+            {
+                var tint = new Color((float)dead[0], (float)dead[1], (float)dead[2]).SrgbToLinear();
+                stem.SetShaderParameter("graph_dead_tint", new Vector3(tint.R, tint.G, tint.B));
+                leaves?.SetShaderParameter("graph_dead_tint", new Vector3(tint.R, tint.G, tint.B));
+            }
             pair = (stem, leaves ?? stem); _graphMaterials[id] = pair;
         }
         return leaf ? pair.Leaf : pair.Stem;
+    }
+
+    private const int DecayBins = 12;
+    private double GraphYaw(ulong id) => Rng.HashUnit(_w.Seed, Hash.Fnv1a64("graph.flora.yaw"), id) * Math.Tau;
+
+    private double GraphGroundSeat(FloraSpeciesDef species, Vec2 pos, double ground)
+    {
+        // Seat low rosettes against the support surface at the base of the clump.
+        if (species.Woody != null || species.Climber != null || species.Height > .35) return ground;
+        double r = Math.Clamp(species.RadiusAtMax * .35, .015, .06);
+        double minRing = Math.Min(
+            Math.Min(_w.GroundHeight(pos + new Vec2(r, 0)), _w.GroundHeight(pos - new Vec2(r, 0))),
+            Math.Min(_w.GroundHeight(pos + new Vec2(0, r)), _w.GroundHeight(pos - new Vec2(0, r))));
+        return double.IsFinite(minRing) ? Math.Min(ground, minRing + .004) - .002 : ground;
+    }
+
+    private GraphInput DeadGraphInput(DeadPlant dead)
+    {
+        var species = _w.Content.FloraOrThrow(dead.SpeciesId);
+        double ground = _w.GroundHeight(dead.Position);
+        double reach = Math.Max(.06, dead.OriginalHeight * .72);
+        var direction = new Vec2(Math.Cos(dead.CollapseHeading), Math.Sin(dead.CollapseHeading));
+        double ahead = dead.Stage == DeadPlantStage.StandingDead
+            ? ground : _w.GroundHeight(dead.Position + direction * reach);
+        double slope = double.IsFinite(ahead) ? Math.Atan2(ahead - ground, reach) : 0;
+        double water = dead.SpeciesId == "tidebell" ? _w.Water.SurfaceAt(dead.Position) : double.NaN;
+        // Multiple simulation steps can occur between visible changes. Keep one stable mesh per phase bin.
+        int phase = (int)Math.Round(MathD.Clamp01(dead.StageProgress) * DecayBins);
+        return new GraphInput(_w.Seed, dead.Id.Value, dead.SpeciesId, dead.X,
+            GraphGroundSeat(species, dead.Position, ground), dead.Z,
+            (int)Math.Round(MathD.Clamp01(dead.AgeAtDeath / Math.Max(1, species.MaturityAge)) * 100),
+            (int)Math.Round(MathD.Clamp01(dead.OriginalBiomass / Math.Max(1e-9, species.MaxBiomass)) * 100),
+            0, GraphYaw(dead.Id.Value), Vec3.Up, null,
+            double.IsFinite(water) ? Math.Max(0, water - ground) : 0,
+            new GraphDecay(dead.Stage, phase, dead.CollapseHeading, Math.Round(slope, 2)));
+    }
+
+    private void QueueGraphInput(GraphInput input)
+    {
+        _graphSeen.Add(input.Id);
+        if (_graphInputs.TryGetValue(input.Id, out var old) && SameGraphInput(old, input)) return;
+        _graphInputs[input.Id] = input;
+        _graphQueue.Enqueue(input);
     }
 
     private void GraphProcess()
@@ -110,7 +164,11 @@ public partial class FloraRenderer
                 else if (!task.IsCanceled)
                 {
                     var result = task.Result;
-                    if (_graphInputs.TryGetValue(result.Input.Id, out var current) && SameGraphInput(current, result.Input))
+                    var id = new EntityId(result.Input.Id);
+                    bool stillPresent = result.Input.Decay.HasValue
+                        ? _w.DeadFlora.Get(id) != null
+                        : _w.Flora.Get(id) != null;
+                    if (stillPresent && _graphInputs.TryGetValue(result.Input.Id, out var current) && SameGraphInput(current, result.Input))
                     {
                         _graphPlants.UpdatePlant(result.Plant); _graphPublished.Add(result.Input.Id);
                         _publishedPlants.Add(new EntityId(result.Input.Id)); GraphDescriptorsPublished++;
@@ -118,41 +176,40 @@ public partial class FloraRenderer
                 }
             }
         }
-        if (_graphScanIndex < 0 && (_graphTick != _w.Clock.Tick || _graphFloraVersion != _w.Flora.Version || _graphTerrain != _w.Terrain.Version || _graphProps != _w.Props.Version))
+        if (_graphScanIndex < 0 && (_graphTick != _w.Clock.Tick || _graphFloraVersion != _w.Flora.Version || _graphDeadVersion != _w.DeadFlora.Version || _graphTerrain != _w.Terrain.Version || _graphProps != _w.Props.Version))
         {
-            _graphTick = _w.Clock.Tick; _graphFloraVersion = _w.Flora.Version;
+            _graphTick = _w.Clock.Tick; _graphFloraVersion = _w.Flora.Version; _graphDeadVersion = _w.DeadFlora.Version;
             _graphTerrain = _w.Terrain.Version; _graphProps = _w.Props.Version;
             _graphSeen.Clear(); _graphScanIndex = 0;
         }
         long start = Stopwatch.GetTimestamp();
         while (_graphScanIndex >= 0 && Stopwatch.GetElapsedTime(start).TotalMilliseconds < 1.5)
         {
-            if (_graphFloraVersion != _w.Flora.Version) { _graphScanIndex = -1; _graphFloraVersion = -1; break; }
-            if (_graphScanIndex >= _w.Flora.Items.Count)
+            if (_graphFloraVersion != _w.Flora.Version || _graphDeadVersion != _w.DeadFlora.Version)
+            {
+                _graphScanIndex = -1; _graphFloraVersion = -1; break;
+            }
+            int liveCount = _w.Flora.Items.Count;
+            if (_graphScanIndex >= liveCount + _w.DeadFlora.Items.Count)
             {
                 foreach (ulong id in _graphInputs.Keys.Where(id => !_graphSeen.Contains(id)).ToArray())
                 { _graphInputs.Remove(id); _graphPublished.Remove(id); _publishedPlants.Remove(new EntityId(id)); _graphPlants.Remove(id); }
                 _graphScanIndex = -1; _graphScanned = true; break;
             }
-            var f = _w.Flora.Items[_graphScanIndex++];
+            int index = _graphScanIndex++;
+            if (index >= liveCount)
+            {
+                var dead = _w.DeadFlora.Items[index - liveCount];
+                if (GraphOwnsDead(dead.SpeciesId)) QueueGraphInput(DeadGraphInput(dead));
+                continue;
+            }
+            var f = _w.Flora.Items[index];
             if (!GraphOwns(f.SpeciesId)) continue;
             var sp = _w.Content.FloraOrThrow(f.SpeciesId);
-            if (!_graphGenerators.ContainsKey(f.SpeciesId))
-                _graphGenerators[f.SpeciesId] = PlantGraphCatalog.Create(sp);
             double ground = _w.GroundHeight(f.Position);
             // Floating species are placed on the live water surface only when water exists.
             double surface = sp.Tags.Contains("floating") ? _w.Water.SurfaceAt(f.Position) : double.NaN;
-            double y = double.IsFinite(surface) ? surface : ground;
-            // Multi-sample ground seat for low herbaceous rosettes and mats so basal skirts contact slopes cleanly.
-            if (!double.IsFinite(surface) && sp.Woody == null && sp.Climber == null && sp.Height <= 0.35)
-            {
-                double rFoot = Math.Min(0.06, Math.Max(0.015, sp.RadiusAtMax * 0.35));
-                double minRing = Math.Min(
-                    Math.Min(_w.GroundHeight(new Vec2(f.X + rFoot, f.Z)), _w.GroundHeight(new Vec2(f.X - rFoot, f.Z))),
-                    Math.Min(_w.GroundHeight(new Vec2(f.X, f.Z + rFoot)), _w.GroundHeight(new Vec2(f.X, f.Z - rFoot))));
-                if (double.IsFinite(minRing))
-                    y = Math.Min(ground, minRing + 0.004) - 0.002;
-            }
+            double y = double.IsFinite(surface) ? surface : GraphGroundSeat(sp, f.Position, ground);
             double x = f.X, z = f.Z;
             Vec3 supportNormal = Vec3.Up;
             if (f.SpeciesId == "emberfan_fungus")
@@ -197,18 +254,17 @@ public partial class FloraRenderer
                 (int)Math.Round(Math.Clamp(f.Age / Math.Max(1, sp.MaturityAge), 0, 1) * 100),
                 (int)Math.Round(Math.Clamp(f.Biomass / Math.Max(1e-9, sp.MaxBiomass), 0, 1) * 100),
                 (int)Math.Round(Math.Clamp(f.Health * turgorFactor, 0, 1) * 100),
-                segments != null ? 0 : Rng.HashUnit(_w.Seed, Hash.Fnv1a64("graph.flora.yaw"), f.Id.Value) * Math.Tau, supportNormal, segments,
+                segments != null ? 0 : GraphYaw(f.Id.Value), supportNormal, segments,
                 f.SpeciesId == "tidebell" ? Math.Max(0, double.IsFinite(_w.Water.SurfaceAt(f.Position)) ? _w.Water.SurfaceAt(f.Position) - ground : 0) : 0);
-            _graphSeen.Add(input.Id);
-            if (!_graphInputs.TryGetValue(input.Id, out var old) || !SameGraphInput(old, input))
-            { _graphInputs[input.Id] = input; _graphQueue.Enqueue(input); }
+            QueueGraphInput(input);
         }
         while (_graphTask == null && _graphQueue.Count > 0)
         {
             var input = _graphQueue.Dequeue();
             if (!_graphInputs.TryGetValue(input.Id, out var current) || !SameGraphInput(current, input)) continue;
-            var generator = _graphGenerators[input.Species];
             var species = _w.Content.FloraOrThrow(input.Species);
+            if (!_graphGenerators.TryGetValue(input.Species, out var generator))
+                _graphGenerators[input.Species] = generator = PlantGraphCatalog.Create(species);
             _graphTaskEpoch = _graphEpoch;
             _graphTask = Task.Run(() =>
             {
@@ -252,6 +308,8 @@ public partial class FloraRenderer
                 plant.Position = new Vec3(input.X, input.Y, input.Z); plant.Yaw = oriented ? 0 : input.Yaw;
                 plant.Scale = input.Segments != null ? 1 : 0.45 + 0.55 * Math.Sqrt(input.Biomass / 100.0);
                 if (input.Species == "tidebell") TidebellWaterPose.Apply(plant, input.WaterDepth, plant.Scale);
+                if (input.Decay is { } decay)
+                    DeadPlantPose.Apply(plant, species, decay.Stage, decay.Phase / (double)DecayBins, decay.Heading, decay.GroundPitch);
                 return (input, plant);
             });
         }

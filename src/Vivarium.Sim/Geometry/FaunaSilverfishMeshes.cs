@@ -11,11 +11,12 @@ public static partial class OrganismMeshes
         Vec3 Turn(Vec3 p)=>new(p.X*cp-p.Y*sp,p.X*sp+p.Y*cp,p.Z);
         for(int layer=0;layer<2;layer++)for(int row=0;row<=rows;row++)for(int k=0;k<=sides;k++)
         {
-            double t=(double)row/rows,q=-1.45+2.90*k/sides;
+            double t=(double)row/rows,q=-1.56+3.12*k/sides;
             double edge=Math.Sin(q)*Math.Sin(q);
-            var p=new Vec3((2*t-1)*halfLength-.003*edge,
-                height*Math.Cos(q)+.0015*Math.Sin(Math.PI*t)-.001*t-layer*.001,
-                width*Math.Sin(q));
+            double eave=edge*edge*0.026;
+            var p=new Vec3((2*t-1)*halfLength-.004*edge,
+                height*Math.Cos(q)-eave+.0020*Math.Sin(Math.PI*t)-.001*t-layer*.0024,
+                width*Math.Sin(q)*(1.0+.06*edge));
             var n=Turn(new Vec3(.04,Math.Cos(q)/height,Math.Sin(q)/width).Normalized())*(layer==0?1:-1);
             m.AddVertex(centre+Turn(p),n,Body,0,bodyU,(double)k/sides,1,0);
         }
@@ -69,18 +70,23 @@ public static partial class OrganismMeshes
             for(int leg=0;leg<3;leg++)
             {
                 double x=.26-leg*.08,spread=.132+leg*.018;
-                var root=new Vec3(x,.053,.064*side);var knee=new Vec3(x-.024,.045,spread*side);
+                var root=new Vec3(x,.036,.046*side);var knee=new Vec3(x-.024,.045,spread*side);
                 var toe=new Vec3(x-.063,.008,(spread+.035)*side);
-                DetailedTube(m,root,new[]{root,new Vec3(x+.006,.050,.094*side),knee,
-                    new Vec3(x-.050,.020,(spread+.025)*side),toe},new[]{.010,.012,.007,.004,.0018},sides:10);
+                DetailedTube(m,root,new[]{root,new Vec3(x+.006,.044,.084*side),knee,
+                    new Vec3(x-.050,.020,(spread+.025)*side),toe},new[]{.009,.010,.007,.004,.0018},sides:10);
                 DetailedTube(m,root,new[]{toe,toe+new Vec3(-.012,-.002,.009*side)},new[]{.0018,.0006},distal:true,sides:6);
             }
+            // Lateral thoracic sensory plume-filaments (2 of 5 total plume-cerci, region 5, role 3)
+            var latPlume=new Vec3(.18,.065,.095*side);
+            DetailedTube(m,latPlume,new[]{latPlume,new Vec3(.06,.078,.175*side),new Vec3(-.10,.090,.245*side),
+                new Vec3(-.25,.092,.290*side),new Vec3(-.39,.084,.315*side)},new[]{.0045,.0036,.0026,.0016,.0006},region:5,role:3,sides:8);
         }
+        // 3 long caudal plume-cerci (total 5 opalescent plume-cerci, region 5, role 3)
         foreach(double side in new[]{-1.0,0.0,1.0})
         {
             var root=new Vec3(-.414,.075,.011*side);
-            DetailedTube(m,root,new[]{root,new Vec3(-.495,.085,.060*side),new Vec3(-.620,.098,.135*side),
-                new Vec3(-.760,.090,.205*side),new Vec3(-.864,.064,.233*side)},new[]{.006,.0048,.0035,.0022,.0007},role:3,sides:10);
+            DetailedTube(m,root,new[]{root,new Vec3(-.520,.088,.070*side),new Vec3(-.665,.104,.160*side),
+                new Vec3(-.830,.098,.240*side),new Vec3(-.975,.072,.275*side)},new[]{.006,.0048,.0035,.0022,.0007},region:5,role:3,sides:10);
         }
         double lift=.002-m.Bounds().Min.Y;
         for(int i=0;i<m.VertexCount;i++)m.Positions[i*3+1]+=(float)lift;

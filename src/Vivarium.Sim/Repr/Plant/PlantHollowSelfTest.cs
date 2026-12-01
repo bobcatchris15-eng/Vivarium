@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Vivarium.Sim.Content;
 using Vivarium.Sim.Core;
 using Vivarium.Sim.Geometry;
 
@@ -46,6 +47,17 @@ public sealed class PlantHollowSelfTest : IReprSelfTest
             var eye=Vec3.Up*.5+Vec3.Forward*.5;
             if(HitsRay(window,eye,-Vec3.Forward,.45)||!HitsRay(window,eye,-Vec3.Forward,.9))
                 return "side mouth or its interior wall lost at detail "+detail;
+            if(detail==2)
+            for(int v=0;v<window.VertexCount;v++)
+            {
+                var p=window.Position(v);
+                if(Math.Abs(p.Y-.5)<.02&&Math.Abs(p.X)>.05)
+                {
+                    double rad=Math.Sqrt(p.X*p.X+p.Z*p.Z);
+                    if(rad>.05&&p.Z/rad<-.65)
+                        return "window lip wrapped past 130 deg onto back wall at detail "+detail;
+                }
+            }
             plant.Organs[0].AxisWaist=.45f;
             var waisted=PlantCompiler.Compile(plant,detail).Wood;
             double middle=0,bottom=0,top=0;
@@ -63,6 +75,13 @@ public sealed class PlantHollowSelfTest : IReprSelfTest
             if(HitsRay(waisted,eye,-Vec3.Forward,.45)||!HitsRay(waisted,eye,-Vec3.Forward,.9))
                 return "waisted side mouth lost at detail "+detail;
         }
+        var hollowCrown=WoodyGraphSpecies.Create(new FloraSpeciesDef { Id="hollowcrown", Height=4.4, RadiusAtMax=1.55 })!.PlanFor(804584441,1);
+        var mossShape=hollowCrown.Shapes.FirstOrDefault(s => s.Name=="hollowcrown_moss_cushion");
+        if(mossShape==null||mossShape.Type==OrganType.Leaf)
+            return "hollowcrown_moss_cushion must not use OrganType.Leaf";
+        var mossMesh=PlantCompiler.BuildShapeMesh(mossShape,0);
+        if(mossMesh.UV2.Count<2||mossMesh.UV2[0]<=1.2f||mossMesh.UV2[0]>=1.5f)
+            return "hollowcrown_moss_cushion UV2.x must route through non-leaf vertex pigment branch";
         return null;
     }
     private static bool HitsUpperCenter(MeshData mesh)

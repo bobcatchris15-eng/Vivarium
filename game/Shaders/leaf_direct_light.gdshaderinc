@@ -124,9 +124,10 @@ void process_leaf_direct_light(
     float tau = tissue_tau > 0.001 && tissue_tau < 1e6 ? tissue_tau : 0.65;
     float g_phase = tissue_is_thick > 0.5 ? 0.38 : 0.68;
     float hg = henyey_greenstein(-dot(v, l), g_phase);
+    float scatter_phase = mix(0.28, 1.0, clamp(hg * 3.8, 0.0, 1.8));
     vec3 t_tint = tissue_trans_tint_set > 0.5 ? clamp(tissue_trans_tint, vec3(0.05), vec3(1.6)) : vec3(1.0);
     // Material transport is dimensionless. Irradiance is applied once below.
-    vec3 T_leaf = exp(-tau * max(tissue_transmission_absorption, vec3(0.0))) * hg * t_tint;
+    vec3 T_leaf = exp(-tau * max(tissue_transmission_absorption, vec3(0.0))) * scatter_phase * t_tint;
 
     // Decouple thin-leaf back-transmittance from front-face NdotL self-shadowing while retaining cast-shadow ATTENUATION
     float wrap_back = tissue_is_thick > 0.5 ? 0.35 : 0.15;
@@ -137,7 +138,7 @@ void process_leaf_direct_light(
 
     // Backlight transport blends harmoniously with leaf albedo so species pigment identity
     // (such as red veilblade or silver mooncoin) is preserved, avoiding division blow-out.
-    vec3 sss_transport = mix(T_leaf * 3.2, (T_leaf / max(albedo, vec3(0.045))) * 0.38, 0.45) * transmission_factor;
+    vec3 sss_transport = mix(T_leaf * 1.45, (T_leaf / max(albedo, vec3(0.045))) * 0.24, 0.40) * transmission_factor;
 
     // BACKLIGHT is a write-only built-in output in Godot 4, so it cannot be read
     // here. When tau is unset, tissue_tau is already substituted to 0.65 above,
@@ -213,9 +214,10 @@ void process_leaf_direct_light(
         float F_epi = f0_epi + (1.0 - f0_epi) * pow(1.0 - vh, 5.0);
         float spec_epi = D_epi * G_epi * F_epi / max(4.0 * nv, 0.01);
 
-        float combined_spec = spec_wax * 0.75 * (1.0 - clamp(tissue_wax_off, 0.0, 1.0)) + spec_epi * 0.65;
+        float combined_spec = spec_wax * 0.85 * (1.0 - clamp(tissue_wax_off, 0.0, 1.0)) + spec_epi * 0.90;
         if (tissue_light_diagnostic == 1) combined_spec = 0.0;
-        vec3 specular_sample=light_color * attenuation * combined_spec * specular_amount * tissue_specular_stress;
+        float spec_scale = tissue_use_explicit_material_f0 ? clamp(specular_amount * 2.0, 0.0, 1.8) : specular_amount;
+        vec3 specular_sample=light_color * attenuation * combined_spec * spec_scale * tissue_specular_stress;
         if(finite_leaf_light_vector(specular_sample)) specular_light += max(specular_sample,vec3(0.0));
     }
 }

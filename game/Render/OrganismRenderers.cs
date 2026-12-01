@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -267,7 +267,7 @@ public int Quality
     {
         if (_build != null) return;
         // Build layers for living plants and corpses that lack one.
-        var deadSpecies = _w.DeadFlora.Items.Select(p => p.SpeciesId)
+        var deadSpecies = _w.DeadFlora.Items.Where(p => !GraphOwnsDead(p.SpeciesId)).Select(p => p.SpeciesId)
             .ToHashSet(StringComparer.Ordinal);
         var needed = _w.Flora.Items.Where(p => !GraphOwns(p.SpeciesId)).Select(p => p.SpeciesId)
             .Concat(deadSpecies)
@@ -1004,7 +1004,7 @@ public int Quality
         foreach (var dead in _deadSnapshot)
         {
             yield return false;
-            if (_w.DeadFlora.Get(dead.Id) == null) continue;
+            if (GraphOwnsDead(dead.SpeciesId) || _w.DeadFlora.Get(dead.Id) == null) continue;
             var sp = _w.Content.FloraOrThrow(dead.SpeciesId);
             if (!_layers.ContainsKey(sp.Id)) continue;
             double remain = Math.Sqrt(dead.RemainingFraction);
@@ -1181,7 +1181,7 @@ public int Quality
             if (GraphOwns(plant.SpeciesId) ? _graphPublished.Contains(plant.Id.Value) : _layers.ContainsKey(plant.SpeciesId)) _publishedPlants.Add(plant.Id);
         PopulationReady = _build == null &&
             GraphStartupReady && _w.Flora.Items.All(f => GraphOwns(f.SpeciesId) || _layers.ContainsKey(f.SpeciesId)) &&
-            _w.DeadFlora.Items.All(f => _layers.ContainsKey(f.SpeciesId));
+            _w.DeadFlora.Items.All(f => GraphOwnsDead(f.SpeciesId) || _layers.ContainsKey(f.SpeciesId));
         foreach (var id in _visualTiers.Keys.Where(id => _w.Flora.Get(id) == null && _w.DeadFlora.Get(id) == null).ToArray()) _visualTiers.Remove(id);
         foreach (var id in _distanceTiers.Keys.Where(id => _w.Flora.Get(id) == null && _w.DeadFlora.Get(id) == null).ToArray()) _distanceTiers.Remove(id);
         UpdateLuminousLights();
@@ -1762,7 +1762,7 @@ public partial class FaunaRenderer : Node3D
         public Vector3 Prev, Cur, Shown, SourceShown;
         public ToadLocomotion? Toad;
         public double PrevT, CurT;
-        public float Yaw, Speed, Pitch, Bend, Activity;
+        public float Yaw, Speed, Pitch, Bend, Activity, Sagittal, CachedSagittal, NormalYaw;
         public double Phase;
         public Vector3 Up = Vector3.Up;
         public Vector3 NormalPosition, CachedNormal = Vector3.Up;
@@ -1922,7 +1922,7 @@ public partial class FaunaRenderer : Node3D
                 // held, released or reintroduced: jump there rather than slide across the island
                 tr.Prev = tr.Cur = tr.Shown = tr.SourceShown = target;
                 tr.Toad?.Reset(new Vec3(target.X, target.Y, target.Z)); tr.PrevT = tr.CurT = now;
-                tr.Bend = tr.Speed = tr.Activity = 0;
+                tr.Bend = tr.Speed = tr.Activity = tr.Sagittal = tr.CachedSagittal = 0;
             }
             else if (tr.Cur.DistanceSquaredTo(target) > 1e-12)
             {
@@ -1934,7 +1934,7 @@ public partial class FaunaRenderer : Node3D
             var shown = tr.Prev.Lerp(tr.Cur, alpha);
             // Pausing freezes simulated interpolation time. Let the toad land at its
             // authoritative foothold rather than permanently retain the interpolation delay.
-            if (sp.Model == "toad" && _w.Clock.Paused) shown = target;
+            if (sp.Model is "toad" or "springtail" && _w.Clock.Paused) shown = target;
             var previousShown = tr.Shown;
             float sourceDist = shown.DistanceTo(tr.SourceShown);
             tr.SourceShown = shown;
@@ -1957,7 +1957,7 @@ public partial class FaunaRenderer : Node3D
                 ? Mathf.Clamp(yawStep * bodyLen / Math.Max(frameDist, bodyLen * 0.002f), -1.25f, 1.25f) : 0;
             float bendK = 1 - Mathf.Exp(-(float)delta * 4f);
             tr.Bend += (bendTarget - tr.Bend) * bendK;
-            if (sp.Model == "toad")
+            if (sp.Model is "toad" or "springtail")
             {
                 if (tr.Toad == null)
                 {
@@ -1980,7 +1980,11 @@ public partial class FaunaRenderer : Node3D
             if (tr.Toad != null && !tr.Toad.IsCrawling) speed01 = !f.Grabbed && tr.Toad.Hopping ? 1 : 0;
             var d = (Pos: shown, Yaw: tr.Yaw);
             // full detail at any distance; only animals outside the view are skipped (invisible either way)
-            float scale = (float)(ph.BodySize * sp.VisualScale);
+            double ageFrac = f.Stage == Vivarium.Sim.Fauna.FaunaLifeStage.Juvenile
+                ? Math.Clamp(f.Age / Math.Max(1.0, sp.MaturityAge), 0.0, 1.0)
+                : 1.0;
+            float ageScale = (float)(0.55 + 0.45 * ageFrac);
+            float scale = (float)(ph.BodySize * sp.VisualScale) * ageScale;
             if (frustum != null && !f.Grabbed)
             {
                 float radius = Math.Max(scale * 1.5f, 0.05f);
@@ -2006,7 +2010,8 @@ public partial class FaunaRenderer : Node3D
                 bool resample = tr.NormalTime == double.NegativeInfinity
                     || versionsChanged
                     || normalDistSq > .0004f
-                    || (_normalClock - tr.NormalTime >= .12 && normalDistSq >= 4e-6f);
+                    || (_normalClock - tr.NormalTime >= .12 && normalDistSq >= 4e-6f)
+                    || Mathf.Abs(Mathf.Wrap(d.Yaw - tr.NormalYaw, -Mathf.Pi, Mathf.Pi)) > 0.25f;
                 if (resample)
                 {
                     if (sp.Model == "snail")
@@ -2018,17 +2023,39 @@ public partial class FaunaRenderer : Node3D
                             (float)(2*e),(float)(Height(d.Pos.X,d.Pos.Z-e)-Height(d.Pos.X,d.Pos.Z+e))).Normalized();
                     }
                     else tr.CachedNormal = SurfaceFrame.SurfaceNormal(_w, d.Pos.X, d.Pos.Z, Math.Max(scale * .5, .01));
+                    if (!sp.Flies && sp.Medium != Medium.Aquatic && sp.Model != "snail" && FaunaBodyProfiles.Bends(sp))
+                    {
+                        double halfLen = Math.Max(scale * 0.5, 0.01);
+                        float fwdX = Mathf.Cos(d.Yaw), fwdZ = -Mathf.Sin(d.Yaw);
+                        double hFront = _w.GroundHeight(new Vec2(d.Pos.X + fwdX * halfLen, d.Pos.Z + fwdZ * halfLen));
+                        double hMid = _w.GroundHeight(new Vec2(d.Pos.X, d.Pos.Z));
+                        double hBack = _w.GroundHeight(new Vec2(d.Pos.X - fwdX * halfLen, d.Pos.Z - fwdZ * halfLen));
+                        double sagWorld = 0.5 * (hFront + hBack) - hMid;
+                        tr.CachedSagittal = Mathf.Clamp((float)(sagWorld / Math.Max(scale, 0.02)), -0.45f, 0.45f);
+                    }
+                    else tr.CachedSagittal = 0.0f;
+                    tr.NormalYaw = d.Yaw;
                     tr.NormalPosition = d.Pos; tr.NormalTime = _normalClock;
                     tr.NormalTerrainVersion = _w.Terrain.Version; tr.NormalPropsVersion = _w.Props.Version;
                 }
             }
             var upTarget = sp.Medium == Medium.Aquatic && sp.Model != "snail" ? Vector3.Up : (sp.Model == "snail" || frameDist > 1e-4f ? tr.CachedNormal : tr.Up);
             tr.Up = (tr.Up + (upTarget - tr.Up) * k).Normalized();
+            float sagTarget = (!sp.Flies && sp.Medium != Medium.Aquatic && sp.Model != "snail" && FaunaBodyProfiles.Bends(sp)) ? tr.CachedSagittal : 0.0f;
+            tr.Sagittal += (sagTarget - tr.Sagittal) * k;
             var motion3 = tr.Cur - tr.Prev;
             float horizontal = new Vector2(motion3.X, motion3.Z).Length();
-            float pitchTarget = sp.Medium == Medium.Aquatic && sp.Model != "snail" && horizontal > 1e-5f ? Mathf.Atan2(motion3.Y, horizontal) : 0.0f;
-            tr.Pitch += (pitchTarget - tr.Pitch) * k;
+            float maxPitch = sp.Model switch
+            {
+                "aquatic_larva" => 0.314159f, // ±18° (reedjaw)
+                "triops" => 0.209440f,        // ±12° (siltshield)
+                _ => MathF.PI * 0.5f,
+            };
+            float pitchTarget = sp.Medium == Medium.Aquatic && sp.Model != "snail" && horizontal > 1e-5f
+                ? Mathf.Clamp(Mathf.Atan2(motion3.Y, horizontal), -maxPitch, maxPitch) : 0.0f;
+            tr.Pitch = Mathf.Clamp(tr.Pitch + (pitchTarget - tr.Pitch) * k, -maxPitch, maxPitch);
             var orient = SurfaceFrame.TiltTo(tr.Up) * new Basis(Vector3.Up, d.Yaw);
+            if (sp.Flies) orient *= new Basis(Vector3.Right, Mathf.Clamp(-tr.Bend * 0.35f, -0.45f, 0.45f));
             if (sp.Medium == Medium.Aquatic && sp.Model != "snail") orient *= new Basis(Vector3.Back, tr.Pitch);
             var basis = orient.Scaled(new Vector3(scale, scale, scale));
             int variant = (int)(Rng.Mix(f.Id.Value, 0xFA0AUL) % MorphVariants);
@@ -2055,7 +2082,7 @@ public partial class FaunaRenderer : Node3D
             buf[o + 13] = (float)ph.OrnamentDensity; buf[o + 14] = (float)ph.PatternStrength;
             // Flexible bodies reserve the integer part of x for a signed bend bucket;
             // hue remains in the residual. Zero/unpacked x is also a valid straight preview pose.
-            buf[o + 12] = FaunaBodyProfiles.PackHue(sp, (float)ph.HueShift, tr.Bend, tr.Toad?.IsCrawling == true);
+            buf[o + 12] = FaunaBodyProfiles.PackHue(sp, (float)ph.HueShift, tr.Bend, tr.Toad?.IsCrawling == true, tr.Sagittal);
             buf[o + 15] = (float)(Math.Round(ph.AppendageScale * 1000) * 16 + speedBucket + Math.Min(tr.Phase, 0.999));
             Drawn++;
         }

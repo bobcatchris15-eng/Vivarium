@@ -139,7 +139,13 @@ public interface ISubstrate
 
 public enum OrganType : byte { Axis = 0, Leaf = 1, Leaflet = 2, Petiole = 3, Flower = 4, Fruit = 5, Bud = 6, Root = 7, Tendril = 8 }
 public enum Tissue : byte { Green = 0, Wood = 1, Bark = 2, Lamina = 3, Petal = 4, FruitSkin = 5, RootBark = 6, Fungal = 7, PaleFungal = 8 }
-public enum OrganSurfaceForm : byte { Auto, Lamina, Needle, Revolved, Cup, MushroomCap, Shelf, Disc, Star, Trumpet, SucculentBlade }
+public enum OrganSurfaceForm : byte { Auto, Lamina, Needle, Revolved, Cup, MushroomCap, Shelf, Disc, Star, Trumpet, SucculentBlade, ShootCard, FrondCard, RosetteTierCard, TussockWedgeCard, ClusterHeadCard }
+
+public static class OrganSurfaceFormExt
+{
+    public static bool IsFolCard(this OrganSurfaceForm f) =>
+        f is OrganSurfaceForm.ShootCard or OrganSurfaceForm.FrondCard or OrganSurfaceForm.RosetteTierCard or OrganSurfaceForm.TussockWedgeCard or OrganSurfaceForm.ClusterHeadCard;
+}
 
 [Flags]
 public enum OrganFlags : ushort { None = 0, Dormant = 1, Dead = 2, Emissive = 4, Fertile = 8, Hidden = 16, Terminal = 32, Basal = 64, Hollow = 128, HollowWindow = 256, Continuous = 512, GlossyBlack = 1024 }
@@ -238,6 +244,7 @@ public sealed class PlantDescriptor
     public Vec3 Position;             // world metres
     public double Yaw;                // radians about Y
     public double Scale = 1.0;
+    public float Decay;                // Visual tissue loss, zero for living plants.
     public Organ[] Organs = Array.Empty<Organ>();
     public OrganShape[] Shapes = Array.Empty<OrganShape>();
     public FoliageAggregate[] Aggregates = Array.Empty<FoliageAggregate>(); // filled by the compiler, cache

@@ -3,22 +3,23 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://lp2pputrj4hk"
-path="res://.godot/imported/guardian_quill.png-0ffe0a528fa03e9489a475a977747a9c.ctex"
+path.s3tc="res://.godot/imported/guardian_quill.png-0ffe0a528fa03e9489a475a977747a9c.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "745f9b4e9cb2195080fb42bbcfe86dbc"
+"md5": "5967db9e287d272eb628ad833f39bfdb"
 }
 
 [deps]
 
 source_file="res://assets/guardians/quilled_arboreal/guardian_quill.png"
-dest_files=["res://.godot/imported/guardian_quill.png-0ffe0a528fa03e9489a475a977747a9c.ctex"]
+dest_files=["res://.godot/imported/guardian_quill.png-0ffe0a528fa03e9489a475a977747a9c.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

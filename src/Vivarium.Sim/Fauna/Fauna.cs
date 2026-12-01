@@ -4,6 +4,7 @@ using Vivarium.Sim.Flora;
 namespace Vivarium.Sim.Fauna;
 
 public enum FaunaLifeStage { Juvenile, Adult }
+public enum FaunaMode { Move, Pause, Feed, Rest, Ambush }
 
 /// <summary>Common persistent state for every animal. Contains no render references.</summary>
 public sealed class FaunaIndividual
@@ -47,6 +48,9 @@ public sealed class FaunaIndividual
     /// a newborn, for an animal teleported by the grab tool, and for a world loaded from a save written before the
     /// intent cache existed — all of which must re-decide on their very next step.</summary>
     public bool IntentActive { get; set; }
+    public FaunaMode Mode { get; set; } = FaunaMode.Move;
+    public double ModeUntil { get; set; }
+    public double Altitude { get; set; } = 0.22;
 
     [System.Text.Json.Serialization.JsonIgnore]
     public Vec3 Position { get => new(X, Y, Z); set { X = value.X; Y = value.Y; Z = value.Z; } }

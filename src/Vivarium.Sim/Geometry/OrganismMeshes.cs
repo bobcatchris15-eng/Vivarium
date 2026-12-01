@@ -6541,8 +6541,8 @@ public static partial class OrganismMeshes
             for (int s = 0; s < segments; s++)
             {
                 int a = start + r * (segments + 1) + s, b = a + segments + 1;
-                if (r > 0) m.AddTriangle(a, a + 1, b);
-                if (r < rings - 1) m.AddTriangle(a + 1, b + 1, b);
+                if (r > 0) m.AddTriangle(a, b, a + 1);
+                if (r < rings - 1) m.AddTriangle(a + 1, b, b + 1);
             }
     }
 
@@ -6552,10 +6552,10 @@ public static partial class OrganismMeshes
         var model = !string.IsNullOrEmpty(sp.Model) ? sp.Model : sp.Id;
         switch (model)
         {
-            case "springtail": Springtail(m); break;
-            case "shrimp": Shrimp(m); break;
+            case "springtail": CinematicSpringtail(m); break;
+            case "shrimp": CinematicShrimp(m); break;
             case "triops": Triops(m); break;
-            case "minnow": Minnow(m); break;
+            case "minnow": CinematicMinnow(m); break;
             case "isopod":
             case "pill_bug":
                 CinematicIsopod(m);
@@ -6565,13 +6565,13 @@ public static partial class OrganismMeshes
             case "slug": CinematicSlug(m); break;
             case "millipede": Millipede(m); break;
             case "moth": Moth(m); break;
-            case "toad": Toad(m, visualSeed); break;
+            case "toad": CinematicToad(m, visualSeed); break;
             case "salamander": CinematicSalamander(m); break;
             case "worm": CinematicWorm(m); break;
             case "harvestman": CinematicHarvestman(m); break;
             case "aquatic_larva": AquaticLarva(m); break;
             case "snail": Snail(m); break;
-            case "midge": Midge(m); break;
+            case "midge": CinematicMidge(m); break;
             default: Primitives.Ellipsoid(m, new Vec3(0, 0.2, 0), new Vec3(0.5, 0.2, 0.2), 8, 10, (a, b) => (Body, 0, a, b, 1, 0)); break;
         }
         if (visualSeed != 0) ApplyFaunaMorph(m, model, visualSeed);
@@ -6812,328 +6812,6 @@ public static partial class OrganismMeshes
         {
             var off = m.Position(i) - attach;
             m.SetColor(i, off.X, off.Y, off.Z, 1);
-        }
-    }
-
-    private static void Springtail(MeshData m)
-    {
-        // Entomobryid collembolan: length 1 along +X (head forward), origin at underside center.
-        // Articulated arthropod anatomy:
-        // 1. Globular head with clypeus/mouthparts and lateral ocellar compound eye patches
-        // 2. 3 thoracic segments (pro-, meso-, metathorax)
-        // 3. 6 abdominal segments (A1..A6) with smooth tapering posterior
-        // 4. Ventral sternum (belly) and ventral collophore tube
-        // 5. 4-segmented elbowed antennae
-        // 6. 3 pairs of jointed legs (coxa, femur, tibia, tarsus)
-        // 7. Folded jumping fork (furcula: manubrium, paired dentes, mucro tips) tucked underneath
-
-        // --- 1. Globular Head & Clypeus / Mouthparts ---
-        // Globular head capsule
-        BodySegment(m, new Vec3(0.36, 0.165, 0), new Vec3(0.095, 0.085, 0.080), 4, 7, (a, b) => Region(0.90, b, 1), pitch: -0.22);
-        // Clypeus / mouthparts (anterior-ventral projection)
-        BodySegment(m, new Vec3(0.43, 0.105, 0), new Vec3(0.040, 0.032, 0.032), 3, 5, (a, b) => Region(0.96, b, 1), pitch: -0.45);
-
-        // Lateral eye patches (clusters of ocelli)
-        foreach (double z in new[] { -1.0, 1.0 })
-        {
-            BodySegment(m, new Vec3(0.38, 0.195, 0.062 * z), new Vec3(0.020, 0.016, 0.014), 2, 4, (a, b) => Region(0.98, b, 2));
-        }
-
-        // --- 2. Three Thoracic Segments ---
-        // Prothorax (T1)
-        BodySegment(m, new Vec3(0.24, 0.165, 0), new Vec3(0.042, 0.082, 0.085), 3, 6, (a, b) => Region(0.78, b, 1));
-        // Mesothorax (T2)
-        BodySegment(m, new Vec3(0.15, 0.172, 0), new Vec3(0.048, 0.090, 0.092), 3, 6, (a, b) => Region(0.70, b, 1));
-        // Metathorax (T3)
-        BodySegment(m, new Vec3(0.05, 0.170, 0), new Vec3(0.050, 0.090, 0.092), 3, 6, (a, b) => Region(0.62, b, 1));
-
-        // --- 3. Six Abdominal Segments (A1..A6) ---
-        // A1
-        BodySegment(m, new Vec3(-0.05, 0.165, 0), new Vec3(0.048, 0.086, 0.088), 3, 6, (a, b) => Region(0.54, b, 1));
-        // A2
-        BodySegment(m, new Vec3(-0.14, 0.160, 0), new Vec3(0.046, 0.082, 0.082), 3, 6, (a, b) => Region(0.46, b, 1));
-        // A3
-        BodySegment(m, new Vec3(-0.22, 0.152, 0), new Vec3(0.044, 0.076, 0.075), 3, 6, (a, b) => Region(0.38, b, 1));
-        // A4
-        BodySegment(m, new Vec3(-0.29, 0.142, 0), new Vec3(0.042, 0.068, 0.065), 3, 6, (a, b) => Region(0.30, b, 1));
-        // A5
-        BodySegment(m, new Vec3(-0.36, 0.130, 0), new Vec3(0.038, 0.058, 0.052), 3, 6, (a, b) => Region(0.22, b, 1));
-        // A6 (tapering terminal segment)
-        BodySegment(m, new Vec3(-0.42, 0.115, 0), new Vec3(0.032, 0.042, 0.038), 3, 6, (a, b) => Region(0.14, b, 1));
-
-        // --- 4. Ventral Sternum (Belly) and Collophore Tube ---
-        // Ventral belly floor connecting sternites (Region 3)
-        BodySegment(m, new Vec3(-0.06, 0.082, 0), new Vec3(0.36, 0.030, 0.062), 3, 6, (a, b) => Region(0.50, b, 3));
-        // Ventral tube (collophore) projecting downward from A1 sternite
-        BodySegment(m, new Vec3(-0.03, 0.045, 0), new Vec3(0.022, 0.028, 0.018), 3, 5, (a, b) => Region(0.50, b, 3));
-
-        // --- 5. Appendages: Antennae and Legs ---
-        foreach (double z in new[] { -1.0, 1.0 })
-        {
-            // 4-segmented elbowed antennae:
-            // Ant I (scape) -> Ant II (pedicel) -> elbow bend -> Ant III -> Ant IV (flagellum tip)
-            var antSocket = new Vec3(0.42, 0.18, 0.045 * z);
-            var ant1 = antSocket + new Vec3(0.07, 0.025, 0.040 * z);
-            var ant2 = ant1 + new Vec3(0.08, 0.010, 0.060 * z); // elbow
-            var ant3 = ant2 + new Vec3(0.09, -0.018, 0.035 * z);
-            var ant4 = ant3 + new Vec3(0.09, -0.035, 0.015 * z); // tip
-            Appendage(m, new[] { antSocket, ant1, ant2, ant3, ant4 }, new[] { 0.016, 0.013, 0.010, 0.007, 0.004 }, 6, 4, 3);
-
-            // 3 pairs of jointed legs (coxa / femur / tibia / tarsus) under T1, T2, T3
-            for (int leg = 0; leg < 3; leg++)
-            {
-                double legX = 0.24 - leg * 0.095;
-                double sweep = (leg - 1) * -0.018;
-                var pCoxa = new Vec3(legX, 0.088, 0.052 * z);
-                var pFemur = new Vec3(legX + sweep * 0.3, 0.078, 0.082 * z);
-                var pTibia = new Vec3(legX + sweep * 0.7, 0.055, 0.120 * z);
-                var pTarsus = new Vec3(legX + sweep * 1.1, 0.025, 0.145 * z);
-                var pClaw = new Vec3(legX + sweep * 1.5, 0.000, 0.160 * z);
-                Appendage(m, new[] { pCoxa, pFemur, pTibia, pTarsus, pClaw }, new[] { 0.015, 0.013, 0.010, 0.007, 0.004 }, 6, 4);
-            }
-        }
-
-        // --- 6. Folded Jumping Fork (Furcula: Manubrium, Paired Dentes, Mucro Tips) ---
-        // Basal piece (manubrium) attached at ventral A4/A5 and extending forward along midline
-        var manuAttach = new Vec3(-0.31, 0.068, 0);
-        var manuMid = new Vec3(-0.24, 0.050, 0);
-        var manuFork = new Vec3(-0.17, 0.038, 0);
-        Appendage(m, new[] { manuAttach, manuMid, manuFork }, new[] { 0.016, 0.013, 0.010 }, 6, 4, 5);
-
-        // Paired dentes with hooked mucro tips extending forward under belly
-        foreach (double z in new[] { -1.0, 1.0 })
-        {
-            var densAttach = new Vec3(-0.17, 0.038, 0.008 * z);
-            var densMid = new Vec3(-0.10, 0.035, 0.016 * z);
-            var densApex = new Vec3(-0.04, 0.032, 0.016 * z);
-            var mucroTip = new Vec3(-0.015, 0.038, 0.010 * z); // hooked tip
-            Appendage(m, new[] { densAttach, densMid, densApex, mucroTip }, new[] { 0.009, 0.007, 0.005, 0.003 }, 6, 4, 5);
-        }
-    }
-
-    private static void Shrimp(MeshData m)
-    {
-        // curved, tapering segmented body: carapace + 6 abdominal segments
-        Primitives.Ellipsoid(m, new Vec3(0.18, 0.2, 0), new Vec3(0.24, 0.12, 0.1), 10, 12, (a, b) => Region(0.8 - a * 0.25, b, 1));
-        for (int s = 0; s < 6; s++)
-        {
-            double t = s / 5.0;
-            double x = -0.05 - t * 0.38, y = 0.18 - t * t * 0.08;
-            double r = 0.1 * (1 - t * 0.55);
-            Primitives.Ellipsoid(m, new Vec3(x, y, 0), new Vec3(0.075, r, r * 0.85), 6, 10, (a, b) => Region(0.5 - t * 0.45, b, b > 0.6 ? 3 : 1), pitch: -t * 0.5);
-        }
-        // tail fan
-        var tailAttach = new Vec3(-0.46, 0.1, 0);
-        AppendageFan(m, tailAttach, tailAttach, new List<Vec3> { tailAttach + new Vec3(-0.02, 0.0, -0.1), tailAttach + new Vec3(-0.14, -0.02, -0.08), tailAttach + new Vec3(-0.16, -0.02, 0), tailAttach + new Vec3(-0.14, -0.02, 0.08), tailAttach + new Vec3(-0.02, 0.0, 0.1) }, Vec3.Up);
-        // rostrum, eyes, antennae, legs
-        Appendage(m, new[] { new Vec3(0.4, 0.24, 0), new Vec3(0.5, 0.26, 0) }, new[] { 0.015, 0.004 }, 4, 1, 0);
-        foreach (double z in new[] { -1.0, 1.0 })
-        {
-            Primitives.Ellipsoid(m, new Vec3(0.38, 0.25, 0.06 * z), new Vec3(0.03, 0.03, 0.03), 4, 6, (a, b) => Region(0.95, b, 2));
-            Appendage(m, new[] { new Vec3(0.4, 0.22, 0.04 * z), new Vec3(0.7, 0.3, 0.18 * z), new Vec3(1.0, 0.25, 0.32 * z), new Vec3(1.25, 0.15, 0.4 * z) }, new[] { 0.01, 0.007, 0.005, 0.003 }, 4, 4, 3);
-            for (int leg = 0; leg < 5; leg++)
-            {
-                double x = 0.28 - leg * 0.08;
-                Appendage(m, new[] { new Vec3(x, 0.1, 0.05 * z), new Vec3(x + 0.03, 0.04, 0.12 * z), new Vec3(x + 0.02, 0.0, 0.16 * z) }, new[] { 0.01, 0.008, 0.005 }, 3);
-            }
-        }
-    }
-
-
-    private static void Silverfish(MeshData m)
-    {
-        // silverfish, length 1 along +X: a flattened, tapering carrot of a body, long antennae forward and three long
-        // tail bristles behind, short legs tucked under the thorax
-        var path = new List<Vec3>(); var radius = new List<double>();
-        for (int i = 0; i <= 14; i++)
-        {
-            double t = i / 14.0;
-            path.Add(new Vec3(0.36 - t * 0.74, 0.07, 0)); radius.Add(0.09 * Math.Pow(1 - t * 0.85, 0.9) * Math.Min(1, (t + 0.08) * 6) + 0.006);
-        }
-        int start = m.VertexCount;
-        Primitives.Tube(m, path, radius, 12, (i, v) => (Body, 0, 0.75 - i / 14.0 * 0.7, v, v > 0.62 && v < 0.88 ? 3 : 1, 0), new Vec3(0, 0, 1));
-        for (int i = start; i < m.VertexCount; i++)   // flatten top to bottom
-        {
-            var q = m.Position(i);
-            m.Positions[i * 3 + 1] = (float)(0.07 + (q.Y - 0.07) * 0.45);
-        }
-        foreach (double z in new[] { -1.0, 1.0 })
-        {
-            Primitives.Ellipsoid(m, new Vec3(0.37, 0.085, 0.04 * z), new Vec3(0.015, 0.012, 0.012), 4, 6, (a, b) => Region(0.97, b, 2));
-            Appendage(m, new[] { new Vec3(0.4, 0.08, 0.02 * z), new Vec3(0.6, 0.1, 0.12 * z), new Vec3(0.85, 0.08, 0.2 * z) }, new[] { 0.009, 0.006, 0.003 }, 3);
-            for (int leg = 0; leg < 3; leg++)
-            {
-                double x = 0.26 - leg * 0.08;
-                Appendage(m, new[] { new Vec3(x, 0.04, 0.06 * z), new Vec3(x - 0.03, 0.02, 0.12 * z), new Vec3(x - 0.06, 0.0, 0.14 * z) }, new[] { 0.012, 0.009, 0.006 }, 3);
-            }
-            Appendage(m, new[] { new Vec3(-0.37, 0.07, 0.01 * z), new Vec3(-0.6, 0.075, 0.1 * z), new Vec3(-0.8, 0.07, 0.16 * z) }, new[] { 0.008, 0.005, 0.003 }, 3, 4, 3);
-        }
-        Appendage(m, new[] { new Vec3(-0.37, 0.07, 0), new Vec3(-0.62, 0.08, 0), new Vec3(-0.85, 0.075, 0) }, new[] { 0.008, 0.005, 0.003 }, 3, 4, 3);
-    }
-
-
-
-
-
-
-
-    private static void Toad(MeshData m, ulong visualSeed)
-    {
-        // +X is forward. A low pear-shaped trunk, broad jaw and folded muscular legs.
-        BodySegment(m, new Vec3(-0.09, 0.19, 0), new Vec3(0.32, 0.18, 0.255), 18, 28,
-            (a, b) => Region(a, b, Math.Cos(b * Math.Tau) < -0.45 ? 3 : 1));
-        BodySegment(m, new Vec3(0.22, 0.225, 0), new Vec3(0.225, 0.125, 0.235), 16, 28,
-            (a, b) => Region(a, b, Math.Cos(b * Math.Tau) < -0.55 ? 3 : 1));
-        BodySegment(m, new Vec3(0.26, 0.15, 0), new Vec3(0.184, 0.043, 0.199), 12, 24,
-            (a, b) => Region(a, b, 3));
-        BodySegment(m, new Vec3(0.19, 0.088, 0), new Vec3(0.125, 0.055, 0.125), 12, 20,
-            (a, b) => Region(a, b, 8)); // soft throat, independent respiration
-
-        // A continuous thin mouth line follows the leading edge of the broad jaw.
-        var mouth = new List<Vec3>();
-        for (int i = 0; i <= 24; i++)
-        {
-            double t = -1.32 + 2.64 * i / 24;
-            mouth.Add(new Vec3(0.235 + 0.194 * Math.Cos(t), 0.158 - 0.012 * Math.Cos(t), 0.211 * Math.Sin(t)));
-        }
-        Primitives.Tube(m, mouth, mouth.Select(_ => 0.0035).ToArray(), 6, (i, v) => Region(i / 24.0, v, 7));
-
-        foreach (double side in new[] { -1.0, 1.0 })
-        {
-            // Parotoid glands, brow ridges and inset bronze eyes with horizontal pupils.
-            BodySegment(m, new Vec3(0.075, 0.279, 0.185 * side), new Vec3(0.115, 0.029, 0.050), 10, 16,
-                (a, b) => Region(a, b, 1));
-            BodySegment(m, new Vec3(0.285, 0.313, 0.155 * side), new Vec3(0.086, 0.073, 0.072), 12, 20,
-                (a, b) => Region(a, b, 1));
-            BodySegment(m, new Vec3(0.305, 0.332, 0.193 * side), new Vec3(0.056, 0.044, 0.042), 12, 24,
-                (a, b) => Region(a, b, 2));
-            BodySegment(m, new Vec3(0.312, 0.336, 0.223 * side), new Vec3(0.046, 0.034, 0.018), 12, 24,
-                (a, b) => Region(a, b, 5));
-            BodySegment(m, new Vec3(0.312, 0.336, 0.240 * side), new Vec3(0.034, 0.007, 0.007), 10, 20,
-                (a, b) => Region(a, b, 6));
-            BodySegment(m, new Vec3(0.405, 0.249, 0.071 * side), new Vec3(0.008, 0.005, 0.009), 6, 10,
-                (a, b) => Region(a, b, 7)); // nostril
-
-            var hip = new Vec3(-0.20, 0.18, 0.18 * side);
-            var ankle = new Vec3(-0.17, 0.032, 0.39 * side);
-            var wrist = new Vec3(0.31, 0.024, 0.285 * side);
-            var shoulder = new Vec3(0.145, 0.17, 0.177 * side);
-            Limb(hip, new[] { hip, new Vec3(-0.34, 0.14, 0.31 * side), new Vec3(-0.35, 0.075, 0.37 * side), ankle },
-                new[] { 0.090, 0.105, 0.057, 0.026 });
-            Limb(shoulder, new[] { shoulder, new Vec3(0.16, 0.082, 0.255 * side), wrist },
-                new[] { 0.049, 0.042, 0.024 });
-            // Every digit shares its parent leg's attachment, so toes cannot detach in flight.
-            for (int digit = 0; digit < 5; digit++)
-            {
-                double spread = (digit - 2) * 0.023;
-                double len = 0.105 - Math.Abs(digit - 2) * 0.020;
-                Limb(hip, new[] { ankle, ankle + new Vec3(0.045, -0.012, spread * side),
-                    ankle + new Vec3(len, -0.019, spread * 1.8 * side) }, new[] { 0.014, 0.010, 0.0045 });
-            }
-            for (int digit = 0; digit < 4; digit++)
-            {
-                double spread = (digit - 1.5) * 0.025;
-                double len = 0.082 - Math.Abs(digit - 1.5) * 0.018;
-                Limb(shoulder, new[] { wrist, wrist + new Vec3(0.033, -0.010, spread * side),
-                    wrist + new Vec3(len, -0.016, spread * 1.5 * side) }, new[] { 0.012, 0.008, 0.0035 });
-            }
-        }
-        // Low, irregular dermal bumps supply silhouette detail as well as shader microrelief.
-        var rng = Rng.Keyed(visualSeed, "fauna.toad.warts", 0);
-        for (int i = 0; i < 78; i++)
-        {
-            double x = rng.Range(-0.35, 0.16), angle = rng.Range(-1.18, 1.18);
-            double ring = Math.Sqrt(Math.Max(0, 1 - Math.Pow((x + 0.09) / 0.32, 2)));
-            var c = new Vec3(x, 0.19 + 0.178 * ring * Math.Cos(angle), 0.253 * ring * Math.Sin(angle));
-            double r = rng.Range(0.008, 0.017);
-            BodySegment(m, c, new Vec3(r, r * 0.55, r), 5, 8, (a, b) => Region(a, b, 1));
-        }
-
-        void Limb(Vec3 root, Vec3[] path, double[] radii)
-        {
-            var curve = new List<Vec3>();
-            var thickness = new List<double>();
-            for (int k = 0; k < path.Length - 1; k++)
-            {
-                var a = path[Math.Max(0, k - 1)]; var b = path[k];
-                var c = path[k + 1]; var d = path[Math.Min(path.Length - 1, k + 2)];
-                for (int j = 0; j < 4; j++)
-                {
-                    double t = j / 4.0, tt = t * t, ttt = tt * t;
-                    curve.Add((b * 2 + (c - a) * t + (a * 2 - b * 5 + c * 4 - d) * tt
-                        + (-a + b * 3 - c * 3 + d) * ttt) * 0.5);
-                    thickness.Add(MathD.Lerp(radii[k], radii[k + 1], t));
-                }
-            }
-            curve.Add(path[^1]); thickness.Add(radii[^1]);
-            int first = m.VertexCount;
-            Appendage(m, curve, thickness, 12);
-            for (int i = first; i < m.VertexCount; i++)
-            {
-                var off = m.Position(i) - root;
-                m.SetColor(i, off.X, off.Y, off.Z, 1);
-                // Digits move with the wrist/ankle at the full planted-foot stroke.
-                // Main limbs keep the tube's root-to-tip weights (including anchored sockets).
-                if (path[0] != root) m.UV2[i * 2 + 1] = 1.25f;
-            }
-        }
-    }
-
-
-
-
-
-
-
-
-
-
-    private static void Midge(MeshData m)
-    {
-        BodySegment(m,new Vec3(0.06,0.12,0),new Vec3(0.12,0.055,0.05),4,8,(a,b)=>Region(0.55,b,1));
-        BodySegment(m,new Vec3(0.20,0.13,0),new Vec3(0.07,0.06,0.065),4,8,(a,b)=>Region(0.9,b,2));
-        BodySegment(m,new Vec3(-0.14,0.115,0),new Vec3(0.15,0.035,0.035),4,8,(a,b)=>Region(0.25,b,a > 0.45 ? 9 : 1));
-        foreach(double z in new[]{-1.0,1.0})
-        {
-            var a=new Vec3(0.04,0.15,0.025*z);
-            AppendageFan(m,a,a,new[]{a+new Vec3(0.02,0.015,0.25*z),a+new Vec3(-0.20,0.01,0.32*z),a+new Vec3(-0.16,-0.01,0.08*z)},Vec3.Up);
-            for(int leg=0;leg<3;leg++){double x=0.12-leg*0.10; Appendage(m,new[]{new Vec3(x,0.10,0.035*z),new Vec3(x,0.04,0.17*z),new Vec3(x-0.08,0.0,0.27*z)},new[]{0.008,0.004,0.002},3);}
-        }
-    }
-
-    private static void Minnow(MeshData m)
-    {
-        // spindle body via lathe: profile radius along length
-        var path = new List<Vec3>(); var radius = new List<double>();
-        for (int i = 0; i <= 14; i++)
-        {
-            double t = i / 14.0;
-            double x = 0.42 - t * 0.78;
-            double r = 0.105 * Math.Pow(Math.Sin(Math.PI * Math.Pow(t, 0.8)), 0.75) + 0.004;
-            path.Add(new Vec3(x, 0.14, 0)); radius.Add(r);
-        }
-        int start = m.VertexCount;
-        Primitives.Tube(m, path, radius, 14, (i, v) => (Body, 0, 1 - i / 14.0, v, v > 0.35 && v < 0.65 ? 3 : 1, 0), new Vec3(0, 0, 1));
-        // flatten laterally a little (fish are compressed side to side)
-        for (int i = start; i < m.VertexCount; i++)
-        {
-            var p = m.Position(i);
-            m.Positions[i * 3 + 2] = (float)(p.Z * 0.72);
-        }
-        foreach (double z in new[] { -1.0, 1.0 })
-            Primitives.Ellipsoid(m, new Vec3(0.33, 0.16, 0.055 * z), new Vec3(0.022, 0.022, 0.012), 4, 6, (a, b) => Region(0.95, b, 2));
-        // forked caudal fin
-        var ta = new Vec3(-0.36, 0.14, 0);
-        AppendageFan(m, ta, ta, new List<Vec3> { ta + new Vec3(0, 0.02, 0), ta + new Vec3(-0.2, 0.13, 0), ta + new Vec3(-0.12, 0.0, 0), ta + new Vec3(-0.2, -0.13, 0), ta + new Vec3(0, -0.02, 0) }, new Vec3(0, 0, 1));
-        // dorsal + anal fins
-        var da = new Vec3(-0.05, 0.24, 0);
-        AppendageFan(m, da, da, new List<Vec3> { da + new Vec3(0.06, 0, 0), da + new Vec3(-0.02, 0.08, 0), da + new Vec3(-0.1, 0.0, 0) }, new Vec3(0, 0, 1));
-        var aa = new Vec3(-0.12, 0.06, 0);
-        AppendageFan(m, aa, aa, new List<Vec3> { aa + new Vec3(0.05, 0, 0), aa + new Vec3(-0.03, -0.06, 0), aa + new Vec3(-0.09, 0, 0) }, new Vec3(0, 0, 1));
-        foreach (double z in new[] { -1.0, 1.0 })
-        {
-            var pa = new Vec3(0.2, 0.1, 0.06 * z);
-            AppendageFan(m, pa, pa, new List<Vec3> { pa, pa + new Vec3(-0.08, -0.03, 0.06 * z), pa + new Vec3(-0.03, -0.05, 0.02 * z) }, new Vec3(0, 1, 0));
         }
     }
 }

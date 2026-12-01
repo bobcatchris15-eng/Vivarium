@@ -13,6 +13,7 @@ render_mode diffuse_burley, cull_disabled;
 #include "res://Shaders/moss_aggregate.gdshaderinc"
 #include "res://Shaders/living_leaf_optics.gdshaderinc"
 #include "res://Shaders/leaf_direct_light.gdshaderinc"
+#include "res://Shaders/dead_plant_surface.gdshaderinc"
 #include "res://Shaders/repr_skyvis.gdshaderinc"
 
 // ---- Material tuning (linear). Retune here; Godot SPECULAR 0.5 == F0 0.04. ----
@@ -25,8 +26,8 @@ const float LEAF_SPEC_BACK = 0.18;
 const float LEAF_SPEC_TOP_MIN = 0.25;
 const float LEAF_SPEC_TOP_MAX = 0.32;
 const float LEAF_SPEC_WAXY_ADD = 0.13;   // added for waxy species (smoothstep(.40,.80,cuticle_sheen))
-const float LEAF_ROUGH_FLOOR = 0.50;     // non-waxy foliage roughness floor
-const float LEAF_ROUGH_FLOOR_WAXY = 0.26;
+const float LEAF_ROUGH_FLOOR = 0.38;     // non-waxy foliage roughness floor
+const float LEAF_ROUGH_FLOOR_WAXY = 0.22;
 const float STEM_SPEC = 0.22;
 const float FLOWER_SPEC = 0.28;
 const float FRUIT_SPEC = 0.50;
@@ -57,7 +58,7 @@ uniform int stem_family = 0;
 uniform float vein_strength = 0.5;
 uniform float cuticle_sheen = 0.3;
 // Normal-only lamina roll: stress-tested separately from silhouettes.
-uniform float lamina_curl_strength = 1.3;
+uniform float lamina_curl_strength = 0.38;
 uniform float leaf_transmission = 0.25;
 uniform float canopy_occlusion = 0.52;
 uniform int leaf_pattern = 0;
@@ -97,6 +98,23 @@ uniform vec4 leaf_roughness_params = vec4(0.35, 0.65, 0.55, 0.25);
 uniform vec3 leaf_transmission_color = vec3(0.45, 0.65, 0.15);
 uniform float farina_strength = 0.0;
 uniform float leaf_turgor = 1.0;
+uniform bool has_shoot_card = false;
+uniform bool shoot_card_2x2 = false;
+uniform sampler2D shoot_albedo_alpha : source_color, filter_linear_mipmap_anisotropic;
+uniform sampler2D shoot_normal_rough : hint_normal, filter_linear_mipmap_anisotropic;
+uniform sampler2D shoot_optics_growth : filter_linear_mipmap_anisotropic;
+uniform bool has_inflorescence_card = false;
+uniform bool inflor_2x2 = false;
+uniform sampler2D inflor_albedo_alpha : source_color, filter_linear_mipmap_anisotropic;
+uniform sampler2D inflor_normal_rough : hint_normal, filter_linear_mipmap_anisotropic;
+uniform sampler2D inflor_optics_growth : filter_linear_mipmap_anisotropic;
+uniform bool prismatic_plume = false;
+uniform int fungal_material_mode = 0; // 1=rain_jelly, 2=glass_antlers, 3=carrion_bell/reekhorn, 4=duskpuff, 5=dewbonnet
+uniform int moss_material_mode = 0;   // 1=wet glossy film, 2=silky/velvet grazing sheen, 3=frosted/dewy cushion
+uniform bool sundew_mucilage = false;
+uniform bool velvet_flower = false;
+uniform bool abaxial_sori = false;
+uniform bool shoot_card_vertex_tint = false;
 
 // Derivative frame follows each branch/leaf's authored UVs, including curved attachments.
 vec3 surface_normal(vec3 base, vec3 p, vec2 uv, vec3 detail) {
@@ -104,15 +122,25 @@ vec3 surface_normal(vec3 base, vec3 p, vec2 uv, vec3 detail) {
 }
 
 varying vec4 inst;
+varying float corpse_decay;
 varying vec3 world_pos;
 varying vec3 obj_pos;
 
 void vertex() {
     bool has_custom = (abs(INSTANCE_CUSTOM.x) + abs(INSTANCE_CUSTOM.y) + abs(INSTANCE_CUSTOM.z) + abs(INSTANCE_CUSTOM.w)) > 1e-4;
-    inst = has_custom ? INSTANCE_CUSTOM : vec4(0.5, 1.0, 0.5, 0.35);
-    obj_pos = VERTEX;
+    inst = has_custom ? INSTANCE_CUSTOM : vec4(0.5, 1.0, 0.0, 0.35);
+    corpse_decay = max(-inst.x, max(0.0, -10.0 - UV2.y));
+    if (inst.x < 0.0) inst.x = fract(inst.w * 17.31);
     // Review captures freeze review_time; live play follows the real clock.
     float clock = review_time >= 0.0 ? review_time : TIME;
+    bool is_shoot_card = has_shoot_card && UV2.y > 0.5 && UV2.x >= 2.9 && UV2.x < 4.0;
+    bool is_inflor_card = has_inflorescence_card && UV2.y > 0.5 && UV2.x >= 4.0;
+    if (is_shoot_card || is_inflor_card) {
+        float card_maturity = inst.z > 0.005 ? clamp(inst.z, 0.0, 1.0) : 1.0;
+        VERTEX *= mix(0.38, 1.0, card_maturity);
+    }
+    if (corpse_decay > 0.0 && UV2.y > 0.5 && !is_inflor_card) VERTEX.y += graph_dead_leaf_curl(VERTEX, corpse_decay);
+    obj_pos = VERTEX;
 
     if (surface_mode == 4) {
         vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -131,6 +159,7 @@ void vertex() {
         vec3 wp0 = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
         float phase = wp0.x * 1.10 + wp0.z * 0.80 + inst.w * 6.2831853 + inst.x * 2.1;
         float amp = 0.0019 * mix(0.50, 1.20, clamp(sway, 0.0, 1.0));
+        if (corpse_decay > 0.0) amp *= 0.18;
         VERTEX.x += sin(clock * 0.61 + phase) * amp * tip;
         VERTEX.z += cos(clock * 0.49 + phase * 1.17) * amp * 0.80 * tip;
         // Tiny normal flutter only on blades, never on woody stems.
@@ -143,11 +172,17 @@ void vertex() {
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 void fragment() {
+    vec2 frag_duv_dx = dFdx(UV);
+    vec2 frag_duv_dy = dFdy(UV);
+    vec3 frag_pw_dx = dFdx(world_pos);
+    vec3 frag_pw_dy = dFdy(world_pos);
+    bool is_shoot_card = has_shoot_card && UV2.y > 0.5 && UV2.x >= 2.9 && UV2.x < 4.0;
+    bool is_inflor_card = has_inflorescence_card && UV2.y > 0.5 && UV2.x >= 4.0;
     tissue_fiber_view = vec3(1.0, 0.0, 0.0);
     tissue_fiber_mask = 0.0;
     tissue_phase_mask = surface_mode == 4 ? 0.65 :
-        (surface_mode == 2 && UV2.y > .5 && UV2.x < 1.2 ? 1.0 : 0.0);
-    tissue_nonleaf_mask = surface_mode == 2 && (UV2.x > 1.5 || (UV2.y >= 0.0 && UV2.y < .5 && UV2.x < .5)) ? 1.0 : 0.0;
+        (is_shoot_card || is_inflor_card || (surface_mode == 2 && UV2.y > .5 && (UV2.x < 1.2 || UV2.x >= 4.0)) ? 1.0 : 0.0);
+    tissue_nonleaf_mask = !is_shoot_card && !is_inflor_card && surface_mode == 2 && ((UV2.x > 1.5 && UV2.y <= 0.5) || ((UV2.y >= 0.0 || corpse_decay > 0.0) && UV2.y < .5 && UV2.x < .5)) ? 1.0 : 0.0;
     // Shared light() uses optical thickness directly; slime is thin living plasmodium.
     tissue_tau = surface_mode == 4 ? 0.4 : 0.0;
     tissue_rim = 0.0;
@@ -165,12 +200,24 @@ void fragment() {
     vec3 wn = finite_surface_normal((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz, vec3(0.0, 1.0, 0.0));
     vec3 n = wn;
     float rough = 0.75;
+    float sc_cavity_ao = 1.0;
+    float sc_leaf_only = 1.0;
+    float sc_wax_top = 0.0;
+    float sc_spec = 0.25;
+    float sc_rim = 0.18;
+    float sc_rough_floor = LEAF_ROUGH_FLOOR;
+    float in_stem_mask = 0.0;
+    float moss_ao_extra = 1.0;
+    float fungi_cap_mask = 0.0;
+    float fungi_gleba_cap = 0.0;
+    float fungi_rim = 0.0;
+    float fungi_gill = 0.0;
     // Shape roughness rides in COLOR.a (PlantCompiler.ShapeRoughAlpha): a = .55 + .44*r; a>=.995 means unset.
-    float shape_set = (surface_mode == 2 && UV2.y > 0.5 && COLOR.a >= 0.55 && COLOR.a < 0.995) ? 1.0 : 0.0;
+    float shape_set = (!is_shoot_card && !is_inflor_card && surface_mode == 2 && UV2.y > 0.5 && COLOR.a >= 0.55 && COLOR.a < 0.995) ? 1.0 : 0.0;
     float fruit_shape_set = (surface_mode == 2 && UV2.y <= 0.5 && UV2.x > 0.5 && UV2.x < 1.2 && COLOR.a >= 0.55 && COLOR.a < 0.995) ? 1.0 : 0.0;
     float shape_rough = clamp((COLOR.a - 0.55) / 0.44, 0.0, 1.0);
     float shape_gloss = (shape_set + fruit_shape_set) * smoothstep(0.35, 0.20, shape_rough);
-    float waxiness = smoothstep(0.40, 0.80, cuticle_sheen);
+    float waxiness = smoothstep(0.15, 0.72, cuticle_sheen);
     if (leaf_pattern == 3) waxiness = max(waxiness, 0.7);
     else if (leaf_pattern == 4) waxiness = max(waxiness, 0.5);
     else if (leaf_pattern == 7) waxiness = 0.0;
@@ -178,6 +225,9 @@ void fragment() {
     float leaf_floor = LEAF_ROUGH_FLOOR;
     if (surface_mode == 0) {
         // moss: scanned moss detail projected from above, recoloured to the species
+        bool is_moss_organ = UV2.y > 0.5;
+        bool is_colony_mat = is_moss_organ && UV2.x < -0.5 && UV2.x > -1.5;
+        float rimd = is_moss_organ ? length(obj_pos.xz) : 0.0;
         vec3 tn;
         vec4 m = sample_untiled(moss_col, moss_nrm, moss_rgh, world_pos.xz / 0.35 + inst.w * 13.0, tn);
         float avg = max(lum(textureLod(moss_col, vec2(0.5), 10.0).rgb), 0.02);
@@ -186,15 +236,47 @@ void fragment() {
         n = normalize(wn + vec3(tn.x, 0.0, -tn.y) * colony_relief);
         vec3 porous, porous_n;
         float porous_occ;
+        float agg_maturity = is_colony_mat ? (1.0 - smoothstep(.55, 1.04, rimd)) : 1.0;
         moss_aggregate(c, wn, CAMERA_POSITION_WORLD - world_pos,
-            world_pos.xz, 1.0 - smoothstep(.55, 1.04, length(obj_pos.xz)),
+            world_pos.xz, agg_maturity,
             u_moss_aggregate, porous, porous_n, porous_occ);
-        c = porous * porous_occ;
+        c = porous * mix(0.84, 1.0, porous_occ);
         n = normalize(mix(n, porous_n, .58 * clamp(u_moss_aggregate, 0.0, 1.0)));
         rough = clamp(m.a, 0.76, 0.98);
-        // mats thin out and darken toward their rim so they settle into the soil instead of reading as a plate
-        float rimd = length(obj_pos.xz);
-        c *= mix(0.45, 1.0, smoothstep(1.05, 0.55, rimd));
+        if (is_colony_mat) {
+            // Soft cushion rim feathering into soil (opaque hashed alpha, no dark poker-chip cut).
+            float rim_noise = (vnoise(world_pos.xz * 26.0 + inst.w * 11.0) - 0.5) * 0.20;
+            float cushion_feather = smoothstep(1.06, 0.70, rimd + rim_noise);
+            if (cushion_feather < 0.04) discard;
+            ALPHA = cushion_feather;
+            ALPHA_HASH_SCALE = 1.0;
+            c *= mix(0.76, 1.0, smoothstep(1.05, 0.55, rimd));
+        } else if (is_moss_organ) {
+            c *= mix(0.90, 1.06, smoothstep(0.0, 0.85, UV.x));
+        }
+        if (moss_material_mode == 1) {
+            // Wet glossy film (bogglass_moss / slickmantle)
+            float wet_base = smoothstep(0.0, 0.04, max(obj_pos.y, 0.0));
+            c *= mix(0.78, 0.94, wet_base);
+            rough = clamp(mix(0.24, 0.36, m.a), 0.24, 0.36);
+            moss_ao_extra = mix(0.78, 1.0, porous_occ);
+        } else if (moss_material_mode == 2) {
+            // Silky / velvet grazing-angle sheen + deep cushion cavity AO (silkgleam_moss / velvetweave_moss)
+            float moss_ndv = clamp(dot(n, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+            float moss_grazing = pow(1.0 - moss_ndv, 2.4);
+            c *= 0.88 + 0.28 * moss_grazing;
+            rough = clamp(mix(0.84, 0.96, m.a), 0.82, 0.97);
+            moss_ao_extra = mix(0.58, 1.0, porous_occ);
+        } else if (moss_material_mode == 3) {
+            // Frosted / dewy cushion sheen (non-emissive micro-dew specular & hyaline grazing lift)
+            float moss_ndv = clamp(dot(n, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+            float dew_spark = smoothstep(0.82, 0.96, vnoise(world_pos.xz * 85.0 + inst.w * 19.0)) * micro_fade;
+            c *= 0.92 + 0.20 * pow(1.0 - moss_ndv, 2.2);
+            rough = clamp(mix(0.72, 0.18, dew_spark), 0.18, 0.92);
+            moss_ao_extra = mix(0.78, 1.0, porous_occ);
+        } else {
+            moss_ao_extra = mix(0.80, 1.0, porous_occ);
+        }
     } else if (surface_mode == 1) {
         // lichen: lobed rosettes with raised rims and powdery centres
         vec2 p = obj_pos.xz * 9.0 + inst.w * 17.0;
@@ -223,11 +305,16 @@ void fragment() {
         // Organ split: near-vertical authored surfaces are stipe tissue, near-horizontal
         // ones are pileus. The gill marking (UV2.x >= 0.5) keeps the underside out of both.
         float gill_face = step(0.5, UV2.x) * (1.0 - step(1.5, UV2.x));
+        fungi_gill = gill_face;
         float stipe = (1.0 - gill_face) * smoothstep(0.62, 0.18, abs(wn.y));
         float pileus = (1.0 - gill_face) * (1.0 - stipe);
+        fungi_cap_mask = pileus;
+        fungi_gleba_cap = step(0.5, UV2.y) * (1.0 - gill_face);
         float cap_top = smoothstep(0.42, 0.76, wn.y) * (1.0 - gill_face);
-        c *= mix(vec3(1.0), vec3(0.76, 0.71, 0.62), cap_top * 0.82);
-        c *= 1.0 - cap_top * 0.12 * smoothstep(0.70, 1.0, UV.y);
+        if (ghost_membrane <= 0.5 && fungal_material_mode != 1 && fungal_material_mode != 2) {
+            c *= mix(vec3(1.0), vec3(0.76, 0.71, 0.62), cap_top * 0.82);
+        }
+        c *= 1.0 - cap_top * 0.10 * smoothstep(0.70, 1.0, UV.y);
         n = normalize(wn + vec3(dFdx(flesh), 0.0, dFdy(flesh)) * colony_relief * 0.35);
         if (dewbonnet_gills && UV2.x > 0.5 && UV2.x < 1.5) {
             vec2 gill_uv = vec2(UV.x, UV.y / 16.0);
@@ -238,12 +325,13 @@ void fragment() {
             n = surface_normal(wn, world_pos, gill_uv, relief);
         }
         rough = UV2.x > 0.5 ? 0.93 : mix(0.80, 0.95, flesh);
+        float rim = smoothstep(0.62, 1.0, UV.y);
+        fungi_rim = rim;
         if (pileus > 0.001) {
             // Pileus cuticle: fine radial striation, a hygrophanous wet umbo and a thin,
             // translucent striate margin. Cap tissue is damp radially-fibred flesh, not plastic.
             float striate = 0.5 + 0.5 * sin(UV.y * 64.0 + vnoise(world_pos.xz * 18.0) * 2.5);
             float striate_vis = mix(0.5, striate, micro_fade);
-            float rim = smoothstep(0.62, 1.0, UV.y);
             float umbo = 1.0 - smoothstep(0.0, 0.42, UV.y);
             c *= mix(1.0, 0.90 + 0.14 * striate_vis, (0.35 + 0.65 * rim) * pileus);
             // The wet umbo holds deeper, richer pigment; the margin is thin and lit through.
@@ -269,7 +357,8 @@ void fragment() {
             float ring = 1.0 - smoothstep(0.025, 0.075, abs(UV.x - 0.55));
             c = mix(c, c * vec3(1.10, 0.92, 0.78), stipe * ring * 0.55);
             float basal_stain = 1.0 - smoothstep(0.02, 0.18, UV.x);
-            c = mix(c, vec3(0.055, 0.043, 0.028), stipe * basal_stain * 0.65);
+            float stain_amt = (ghost_membrane > 0.5 || fungal_material_mode == 2) ? 0.14 : 0.30;
+            c = mix(c, c * vec3(0.68, 0.63, 0.54), stipe * basal_stain * stain_amt);
             rough = clamp(rough + stipe * ring * 0.04, 0.60, 0.96);
             if (micro_fade > 0.01) {
                 float f0 = vnoise(vec2(UV.y * 26.0, UV.x * 9.0) + inst.w * 13.0);
@@ -283,22 +372,176 @@ void fragment() {
         c *= 0.9 + 0.14 * fuzz;
         float ndv = clamp(dot(wn, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
         c *= 0.94 + 0.06 * pow(1.0 - ndv, 2.0);
+        if (fungal_material_mode == 1) {
+            // Gelatinous wet SSS (rain_jelly)
+            float edge_thin = smoothstep(0.35, 0.98, UV.y);
+            c = mix(c, max(c * vec3(1.22, 1.02, 1.18), vec3(0.08, 0.03, 0.09)), 0.35 * edge_thin);
+            rough = mix(0.16, 0.28, flesh);
+        } else if (fungal_material_mode == 2) {
+            // Vitreous translucent SSS (glass_antlers)
+            vec3 ice_tint = vec3(max(lum(c), 0.14)) * vec3(0.84, 0.94, 1.02);
+            c = mix(c, ice_tint, 0.38 + 0.24 * smoothstep(0.55, 1.0, UV.x));
+            rough = mix(0.10, 0.22, flesh);
+        } else if (fungal_material_mode == 3) {
+            // Slimy wet gleba cap (UV2.y > 0.5) vs matte fibrous veil/stipe (carrion_bell / reekhorn)
+            if (fungi_gleba_cap > 0.5 && micro_fade > 0.01) {
+                float gp = vnoise(obj_pos.xz * 48.0 + obj_pos.y * 42.0 + inst.w * 5.0);
+                float gpx = vnoise((obj_pos.xz + vec2(0.004, 0.0)) * 48.0 + obj_pos.y * 42.0 + inst.w * 5.0);
+                float gpz = vnoise((obj_pos.xz + vec2(0.0, 0.004)) * 48.0 + obj_pos.y * 42.0 + inst.w * 5.0);
+                n = finite_surface_normal(n + vec3(gpx - gp, 0.0, gpz - gp) * 1.4 * micro_fade, wn);
+                c *= 0.88 + 0.24 * gp;
+            }
+            rough = mix(mix(0.76, 0.90, flesh), mix(0.22, 0.34, flesh), fungi_gleba_cap);
+        } else if (fungal_material_mode == 4) {
+            // Velvety dusty papery peridium with granular relief and dark apical ostiole (duskpuff)
+            float wart = vnoise(obj_pos.xz * 75.0 + obj_pos.y * 75.0 + inst.w * 13.0);
+            float papery = vnoise(obj_pos.xz * 22.0 + obj_pos.y * 18.0 + inst.w * 5.0);
+            if (micro_fade > 0.01) {
+                float wx = vnoise((obj_pos.xz + vec2(0.003, 0.0)) * 75.0 + obj_pos.y * 75.0 + inst.w * 13.0);
+                float wz = vnoise((obj_pos.xz + vec2(0.0, 0.003)) * 75.0 + obj_pos.y * 75.0 + inst.w * 13.0);
+                n = finite_surface_normal(n + vec3(wx - wart, 0.0, wz - wart) * 3.8 * micro_fade, wn);
+            }
+            vec3 base_taupe = mix(vec3(0.24, 0.21, 0.17), vec3(0.37, 0.33, 0.28), clamp(smoothstep(0.15, 0.80, UV.x) * 0.70 + papery * 0.30, 0.0, 1.0));
+            c = mix(base_taupe, clamp(c, base_taupe * 0.85, vec3(0.42)), 0.30) * (0.90 + 0.18 * wart);
+            float ostiole = smoothstep(0.88, 0.98, UV.x);
+            c *= mix(1.0, 0.24, ostiole);
+            c *= mix(0.68, 1.0, smoothstep(0.0, 0.18, UV.x));
+            float dust_fresnel = pow(1.0 - ndv, 2.2);
+            c = mix(c, vec3(0.38, 0.35, 0.30), dust_fresnel * 0.28);
+            rough = mix(0.78, 0.88, wart);
+        } else if (fungal_material_mode == 5) {
+            // Dewy viscid hygrophanous cap (dewbonnet)
+            float hyg_margin = smoothstep(0.55, 1.0, UV.y);
+            c = mix(c, c * vec3(1.18, 1.15, 1.08) + vec3(0.015, 0.012, 0.008), pileus * hyg_margin * 0.45);
+            rough = mix(rough, mix(0.16, 0.30, flesh), pileus * 0.85);
+        }
         if (ghost_membrane > 0.5) {
             // Unlike Dewbonnet's damp flesh, spectral tissue is a very thin
-            // light-scattering membrane. Edge emphasis is driven by real cap
-            // radial UVs and is never applied to stalks or the underside glow.
+            // light-scattering membrane. Lighten caps toward translucent pearl-ash so they
+            // harmonize with pale stems.
             float cap = (1.0 - step(0.5, UV2.x)) * step(0.5, UV2.y);
-            float rim = cap * smoothstep(0.37, 0.98, UV.y);
-            vec3 cold = vec3(0.66, 0.83, 0.94) * max(lum(c), 0.08);
-            c = mix(c, cold, 0.18 * cap + 0.33 * rim);
-            c *= 1.0 - 0.24 * cap * (1.0 - smoothstep(0.12, 0.94, UV.y));
-            rough = mix(rough, 0.49, cap * 0.70);
-            rough = mix(rough, 0.72, step(0.5, UV2.x) * 0.38);
+            float cap_rim = cap * smoothstep(0.35, 0.98, UV.y);
+            vec3 pearl = max(c * 1.55, vec3(0.17, 0.22, 0.25));
+            vec3 cold = vec3(0.68, 0.85, 0.95) * max(lum(pearl), 0.14);
+            c = mix(c, mix(pearl, cold, 0.38 + 0.40 * cap_rim), 0.55 * cap + 0.30 * cap_rim);
+            rough = mix(rough, 0.34, cap * 0.72);
+            rough = mix(rough, 0.68, step(0.5, UV2.x) * 0.38);
         }
     } else {
         // vascular plants normally use leaf veins; woody meshes mark trunk/branch vertices with UV2.x=2 so
         // bark stays matte, opaque-looking and longitudinally rough instead of acquiring leaf venation.
-        if (UV2.x > 3.5) {
+        if (is_shoot_card) {
+            vec2 sc_duv_dx = frag_duv_dx * (shoot_card_2x2 ? 0.5 : 1.0);
+            vec2 sc_duv_dy = frag_duv_dy * (shoot_card_2x2 ? 0.5 : 1.0);
+            vec2 q_uv0 = shoot_card_quadrant_uv(UV, inst.w, shoot_card_2x2);
+            vec4 sc_optics = textureGrad(shoot_optics_growth, q_uv0, sc_duv_dx, sc_duv_dy);
+            float sc_clock = review_time >= 0.0 ? review_time : TIME;
+            vec2 sc_uv = shoot_card_flutter_uv(UV, sc_optics.a, sc_clock, sway, inst.w);
+            vec2 q_uv = shoot_card_quadrant_uv(sc_uv, inst.w, shoot_card_2x2);
+            sc_optics = textureGrad(shoot_optics_growth, q_uv, sc_duv_dx, sc_duv_dy);
+            vec4 sc_alb = textureGrad(shoot_albedo_alpha, q_uv, sc_duv_dx, sc_duv_dy);
+            vec4 sc_nrm = textureGrad(shoot_normal_rough, q_uv, sc_duv_dx, sc_duv_dy);
+            float juv_edge = 0.0;
+            float mat_val = inst.z;
+            float cut_a = shoot_card_growth_alpha(sc_alb.a, sc_optics.r, mat_val, sc_uv, juv_edge);
+            if (cut_a < 0.42) {
+                discard;
+            }
+            float is_painted_stem = smoothstep(0.86, 0.92, sc_optics.b);
+            float leaf_only = 1.0 - is_painted_stem;
+            sc_leaf_only = leaf_only;
+            tissue_phase_mask *= leaf_only;
+
+            sc_cavity_ao = mix(0.38, 1.0, sc_optics.g);
+            float sc_side = !FRONT_FACING ? 1.0 : 0.0;
+            float sc_topf = 1.0 - sc_side;
+            vec3 sc_leaf_col = mix(sc_alb.rgb, sc_alb.rgb * vec3(1.18, 1.32, 0.85), juv_edge * 0.55 * leaf_only);
+            float card_shift = (inst.x - 0.5) * 0.14;
+            sc_leaf_col *= mix(vec3(1.0), vec3(1.0 + card_shift, 1.0 - card_shift * 0.20, 1.0 - card_shift * 0.60), leaf_only);
+            vec3 actual_top = top_pigment.r >= 0.0 ? top_pigment : leaf_top;
+            vec3 actual_back = back_pigment.r >= 0.0 ? back_pigment : leaf_back;
+            vec3 back_ratio = clamp(actual_back / max(actual_top, vec3(0.008)), vec3(0.75), vec3(1.85));
+            vec3 sc_under = leaf_abaxial_tint(sc_leaf_col * mix(vec3(1.0), back_ratio, 0.55), 1.0);
+            sc_leaf_col = mix(sc_leaf_col, sc_under, sc_side * leaf_only);
+            if (shoot_card_vertex_tint) {
+                vec3 vc_lin = srgb_to_linear(COLOR.rgb);
+                float margin_grad = smoothstep(0.35, 0.96, max(abs(sc_uv.y - 0.5) * 2.0, smoothstep(0.55, 1.0, sc_uv.x)));
+                vec3 target_tint = clamp(vc_lin / max(actual_top, vec3(0.02)), vec3(0.45), vec3(2.4));
+                sc_leaf_col = mix(sc_leaf_col, sc_leaf_col * target_tint, (0.38 + 0.52 * margin_grad) * leaf_only);
+            }
+            if (abaxial_sori && sc_side > 0.5) {
+                float sori_u = sc_uv.x;
+                float sori_v = abs(sc_uv.y - 0.5) * 2.0;
+                float sori_band = smoothstep(0.20, 0.30, sori_u) * (1.0 - smoothstep(0.86, 0.94, sori_u))
+                    * smoothstep(0.08, 0.16, sori_v) * (1.0 - smoothstep(0.72, 0.84, sori_v));
+                float chevron = abs(fract(sori_u * 16.0 - sori_v * 3.8) - 0.5);
+                float sori_stripe = (1.0 - smoothstep(0.10, 0.22, chevron)) * sori_band * leaf_only;
+                sc_leaf_col = mix(sc_leaf_col, vec3(0.28, 0.11, 0.04), sori_stripe * 0.72);
+            }
+            c = sc_leaf_col * mix(0.82, 1.0, sc_optics.g);
+
+            vec3 bent_n = finite_surface_normal(vec3(sc_nrm.rg * 2.0 - 1.0, max(sc_nrm.b * 2.0 - 1.0, 0.15)), vec3(0.0, 0.0, 1.0));
+            n = surface_normal(wn, world_pos, sc_uv, bent_n);
+
+            float sc_waxiness = smoothstep(0.15, 0.72, cuticle_sheen) * leaf_only;
+            sc_wax_top = sc_waxiness * sc_topf;
+            float species_front_r = leaf_roughness_params.x;
+            float sc_back_r = leaf_roughness_params.y;
+            float target_r = mix(species_front_r, sc_back_r, sc_side);
+            rough = mix(clamp(sc_nrm.a, 0.16, 0.94), target_r, 0.55);
+            rough = mix(rough, clamp(leaf_roughness_params.w, 0.16, 0.32), sc_wax_top * 0.72);
+            if (farina_strength > 0.001) {
+                float far_dust = clamp(farina_strength * leaf_only, 0.0, 0.95);
+                float luma_sc = lum(c);
+                vec3 cool_sage = vec3(clamp(luma_sc * 1.25 + 0.09, 0.08, 0.38)) * vec3(0.92, 0.99, 1.06);
+                c = mix(c, cool_sage, far_dust * 0.42 * mix(0.85, 1.0, micro_fade));
+                rough = mix(rough, clamp(0.84 + 0.08 * farina_strength, 0.82, 0.94), far_dust * 0.85);
+                sc_wax_top *= (1.0 - far_dust);
+            }
+            rough = mix(rough, 0.82, is_painted_stem);
+            sc_rough_floor = mix(mix(0.36, 0.18, sc_wax_top), 0.80, is_painted_stem);
+            rough = clamp(rough, sc_rough_floor, 0.96);
+
+            float spec_top = mix(LEAF_SPEC_TOP_MIN, LEAF_SPEC_TOP_MAX, cuticle_sheen) + LEAF_SPEC_WAXY_ADD * sc_wax_top;
+            float leaf_spec_sc = mix(LEAF_SPEC_BACK, spec_top, sc_topf * (1.0 - farina_strength * 0.65));
+            sc_spec = mix(leaf_spec_sc, 0.16, is_painted_stem);
+            float velvet_rim = smoothstep(0.10, 0.55, farina_strength) * 0.38;
+            sc_rim = max(mix(0.18, 0.48, cuticle_sheen) * (1.0 - farina_strength * 0.45), velvet_rim) * leaf_only;
+
+            float sc_thick = clamp(sc_optics.b, 0.0, 1.0);
+            tissue_tau = mix(0.18, 1.85, sc_thick);
+        } else if (is_inflor_card) {
+            vec2 in_duv_dx = frag_duv_dx * (inflor_2x2 ? 0.5 : 1.0);
+            vec2 in_duv_dy = frag_duv_dy * (inflor_2x2 ? 0.5 : 1.0);
+            vec2 iq_uv0 = shoot_card_quadrant_uv(UV, inst.w, inflor_2x2);
+            vec4 in_optics = textureGrad(inflor_optics_growth, iq_uv0, in_duv_dx, in_duv_dy);
+            float in_clock = review_time >= 0.0 ? review_time : TIME;
+            vec2 in_uv = shoot_card_flutter_uv(UV, in_optics.a, in_clock, sway, inst.w);
+            vec2 iq_uv = shoot_card_quadrant_uv(in_uv, inst.w, inflor_2x2);
+            in_optics = textureGrad(inflor_optics_growth, iq_uv, in_duv_dx, in_duv_dy);
+            vec4 in_alb = textureGrad(inflor_albedo_alpha, iq_uv, in_duv_dx, in_duv_dy);
+            vec4 in_nrm = textureGrad(inflor_normal_rough, iq_uv, in_duv_dx, in_duv_dy);
+            float in_juv = 0.0;
+            float in_cut_a = shoot_card_growth_alpha(in_alb.a, in_optics.r, inst.z, in_uv, in_juv);
+            if (in_cut_a < 0.38) {
+                discard;
+            }
+            in_stem_mask = smoothstep(0.86, 0.92, in_optics.b);
+            sc_cavity_ao = mix(0.55, 1.0, in_optics.g);
+            vec3 vc_tint = mix(vec3(1.0), clamp(c * 1.45, vec3(0.45), vec3(1.35)), 0.36);
+            c = in_alb.rgb * vc_tint * mix(0.86, 1.0, in_optics.g);
+            if (prismatic_plume) {
+                float ndv_plume = clamp(dot(wn, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+                c = mix(c, c.gbr, pow(1.0 - ndv_plume, 2.0) * 0.55);
+            }
+            vec3 in_bent_n = finite_surface_normal(vec3(in_nrm.rg * 2.0 - 1.0, max(in_nrm.b * 2.0 - 1.0, 0.15)), vec3(0.0, 0.0, 1.0));
+            n = surface_normal(wn, world_pos, in_uv, in_bent_n);
+            rough = mix(clamp(in_nrm.a, 0.38, 0.94), 0.84, in_stem_mask);
+            tissue_phase_mask = 0.85 * (1.0 - in_stem_mask);
+            tissue_tau = 0.35;
+            tissue_trans_tint_set = 1.0;
+            tissue_trans_tint = clamp(c * 2.2 + vec3(0.10), vec3(0.10), vec3(1.3));
+        } else if (UV2.x > 3.5 && UV2.y <= 0.5) {
             // Smooth dark cuticle on recurved thorns.
             c = vec3(0.012, 0.014, 0.016);
             rough = 0.18;
@@ -345,7 +588,7 @@ void fragment() {
             rough = mix(0.60, 0.78, vnoise(p * 7.0));
         } else if (pitcher_tissue && UV2.y < -3.5) {
             rough = 0.19;
-        } else if (UV2.y > 0.5 && UV2.x > 1.20 && UV2.x < 1.50) {
+        } else if (UV2.y > 0.5 && ((UV2.x > 1.20 && UV2.x < 1.50) || UV2.x >= 4.0)) {
             // Authored organs keep their own pigment and geometric normals. Do not
             // sample foliage textures or apply leaf veins before shading petals.
             // Authored pampas rachillae use a dedicated organ marker so scanned leaf palettes cannot turn
@@ -363,18 +606,28 @@ void fragment() {
                 float shift = pow(1.0 - ndv, 2.2);
                 c = mix(c, c.gbr, shift * 0.62);
                 rough = 0.66;
-            } else if (UV2.x > 1.30 && UV2.x < 1.50) {
+            } else if ((UV2.x > 1.30 && UV2.x < 1.50) || UV2.x >= 4.0) {
                 vec3 raw_organ = srgb_to_linear(COLOR.rgb);
                 // Compress near-white floral pigments into realistic petal reflectance (max ~0.46 linear)
                 c = raw_organ / (1.0 + raw_organ * 1.05) * 0.86;
                 float floret_cell = vnoise(obj_pos.xz * 26.0 + obj_pos.y * 19.0 + inst.w * 7.0);
                 float floret_ao = (0.70 + 0.30 * smoothstep(-0.45, 0.75, wn.y)) * (0.85 + 0.22 * floret_cell);
                 c *= mix(vec3(0.74, 0.72, 0.64), vec3(1.04, 1.02, 0.98), floret_ao);
+                // Subtle longitudinal petal venation and throat-to-margin luminosity gradient
+                float petal_vein = 0.5 + 0.5 * sin(UV.x * 31.4159265 + floret_cell * 2.2);
+                float petal_throat = smoothstep(0.05, 0.48, UV.y);
+                float petal_rim = smoothstep(0.68, 0.98, UV.y);
+                c *= mix(0.76, 1.04, petal_throat) * (0.96 + 0.06 * petal_vein);
+                c = mix(c, c * vec3(1.04, 1.03, 0.98) + vec3(0.008), petal_rim * 0.32);
+                if (prismatic_plume) {
+                    float ndv_fb = clamp(dot(wn, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+                    c = mix(c, c.gbr, pow(1.0 - ndv_fb, 2.0) * 0.55);
+                }
                 tissue_phase_mask = 0.85;
-                tissue_tau = 0.42;
+                tissue_tau = 0.36;
                 tissue_trans_tint_set = 1.0;
                 tissue_trans_tint = clamp(c * 2.2 + vec3(0.08), vec3(0.08), vec3(1.2));
-                rough = 0.62;
+                rough = mix(0.58, 0.42, UV.y);
             }
         } else if (UV2.y > 0.5) {
             float along = UV.x, across = UV.y - 0.5;
@@ -395,11 +648,19 @@ void fragment() {
             float mid_width = mix(0.023, 0.006, smoothstep(0.05, 0.95, along));
             float mid = (1.0 - smoothstep(mid_width * 0.5, mid_width + fwidth(across) * 0.8, abs(across))) * basal;
             // 2) Pinnate secondaries: they leave the midrib and arch forward toward the margin.
+            bool suppress_pinnate_f = (leaf_type == 1 || leaf_type == 4 || leaf_type == 5 || leaf_pattern == 7 || leaf_pattern == 8);
             float pairs = mix(6.5, 10.0, float(leaf_type == 2));
             float sec_phase = along * pairs - (0.45 + 0.95 * abs(across)) * abs(across);
             float sec_line = abs(fract(sec_phase) - 0.5);
             float sec = 1.0 - smoothstep(0.032, 0.042 + fwidth(sec_phase) * 0.9, sec_line);
-            sec *= smoothstep(0.52, 0.27, abs(across)) * basal;
+            sec *= smoothstep(0.52, 0.27, abs(across)) * basal * (suppress_pinnate_f ? 0.0 : 1.0);
+            if (leaf_pattern == 8) {
+                vec2 pd_f = UV - vec2(0.5);
+                float prad_f = length(pd_f) * 2.0;
+                float pang_f = atan(pd_f.y, pd_f.x);
+                sec = pow(0.5 + 0.5 * cos(pang_f * 11.0 + 0.14 * sin(prad_f * 6.0)), 8.0) * smoothstep(0.06, 0.22, prad_f) * (1.0 - smoothstep(0.76, 0.98, prad_f)) * 0.78;
+                mid = 0.0;
+            }
             // 3) Tertiary reticulum: sub-millimetre, so it is only evaluated close to camera.
             float tert = 0.0;
             if (cam_dist < 3.0) {
@@ -452,6 +713,12 @@ void fragment() {
                 // Needles and reeds carry fine parallel longitudinal striations.
                 stripe = 0.5 + 0.5 * cos(across * 55.0 + cells * 2.5);
                 c *= 0.90 + 0.16 * stripe;
+            } else if (leaf_pattern == 9) {
+                // Deepquill: longitudinal striations with chambered internal septa banding.
+                stripe = 0.5 + 0.5 * cos(across * 55.0 + cells * 2.5);
+                float septa = smoothstep(0.84, 0.98, abs(sin(along * 28.0)));
+                c *= (0.90 + 0.14 * stripe) * (1.0 - 0.24 * septa);
+                tissue_tau = mix(tissue_tau, max(tissue_tau * 1.45, 1.4), septa * 0.75);
             } else if (leaf_pattern == 6) {
                 // Fern pinnules: fine branching veins and light transmitted edges.
                 c *= 0.90 + 0.14 * cells + 0.10 * sec;
@@ -603,34 +870,53 @@ void fragment() {
             }
         }
     }
-    float basal_contact = smoothstep(0.0, 0.14, max(obj_pos.y, 0.0));
-    c *= mix(vec3(0.52, 0.48, 0.40), vec3(1.0), basal_contact);
+    float basal_contact = surface_mode == 0
+        ? smoothstep(0.0, 0.04, max(obj_pos.y, 0.0))
+        : smoothstep(0.0, 0.14, max(obj_pos.y, 0.0));
+    float basal_shadow = surface_mode == 0
+        ? mix(0.92, 1.0, basal_contact)
+        : ((surface_mode == 3 && fungal_material_mode == 4) ? mix(0.88, 1.0, basal_contact) : mix(0.84, 1.0, basal_contact));
+    c *= basal_shadow;
     // Stress fades to a luminance-matched olive-brown; only genuinely failing tissue reads as straw.
     // Only genuinely failing tissue fades; mid-health foliage keeps its full pigment.
     float health = smoothstep(0.0, 0.28, clamp(inst.y, 0.0, 1.0));
     vec3 faded = vec3(dot(c, vec3(0.33))) * vec3(1.25, 1.05, 0.55);
     ALBEDO = mix(faded, c, 0.30 + 0.70 * health);
-    bool woody_surface = surface_mode == 2 && UV2.x > 1.5;
-    bool lamina_surface = surface_mode == 2 && !woody_surface && UV2.y > 0.5 && UV2.x < 1.2;
-    bool flower_surface = surface_mode == 2 && UV2.y > 0.5 && UV2.x >= 1.2 && UV2.x < 1.5;
-    bool fruit_surface = surface_mode == 2 && UV2.y <= 0.5 && UV2.y >= 0.0 && UV2.x > 0.5 && UV2.x < 1.2;
-    bool stem_surface = surface_mode == 2 && UV2.y <= 0.5 && UV2.y >= 0.0 && UV2.x <= 0.5;
+    bool woody_surface = surface_mode == 2 && !is_shoot_card && !is_inflor_card && UV2.x > 1.5 && UV2.y <= 0.5;
+    bool flower_surface = surface_mode == 2 && !is_shoot_card && !is_inflor_card && UV2.y > 0.5 && ((UV2.x >= 1.2 && UV2.x < 1.5) || UV2.x >= 4.0);
+    bool lamina_surface = surface_mode == 2 && (is_shoot_card || (!woody_surface && !is_inflor_card && !flower_surface && UV2.y > 0.5 && UV2.x < 1.2));
+    bool fruit_surface = surface_mode == 2 && !is_shoot_card && !is_inflor_card && UV2.y <= 0.5 && UV2.y >= 0.0 && UV2.x > 0.5 && UV2.x < 1.2;
+    bool stem_surface = surface_mode == 2 && !is_shoot_card && !is_inflor_card && UV2.y <= 0.5 && UV2.y >= 0.0 && UV2.x <= 0.5;
+    bool is_sundew_gland = sundew_mucilage && surface_mode == 2 && fruit_surface;
+    bool is_velvet_flower = velvet_flower && flower_surface;
     // Authored shape roughness (default .55 is neutral): shifts leaf and flower roughness, never below the matte floor.
     rough += shape_set * (shape_rough - SHAPE_ROUGH_NEUTRAL) * (flower_surface ? 0.95 : SHAPE_ROUGH_WEIGHT);
-    if (flower_surface) rough = clamp(rough, 0.22, 0.88);
-    if (lamina_surface) rough = max(rough, leaf_floor);
+    if (flower_surface && !is_sundew_gland) rough = clamp(rough, 0.22, 0.88);
+    if (is_velvet_flower) rough = clamp(max(rough, 0.80), 0.78, 0.90);
+    if (lamina_surface && !is_shoot_card) rough = max(rough, leaf_floor);
+    if (is_sundew_gland) {
+        float dew_ndv = clamp(dot(n, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+        ALBEDO = mix(vec3(0.014, 0.095, 0.175), vec3(0.055, 0.300, 0.480), pow(1.0 - dew_ndv, 2.4));
+        rough = 0.045;
+    }
+    if (is_velvet_flower) {
+        float fl_ndv = clamp(dot(n, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+        ALBEDO = mix(ALBEDO, max(ALBEDO * 1.40, vec3(0.045, 0.052, 0.125)), pow(1.0 - fl_ndv, 2.2) * 0.48);
+    }
     // Per-organ albedo ceilings: foliage 0.55, bark/moss/lichen 0.45, fungi 0.75, slime unchanged.
     float albedo_max = surface_mode == 2 ? (woody_surface ? BARK_ALBEDO_MAX : FOLIAGE_ALBEDO_MAX)
         : surface_mode == 3 ? FUNGUS_ALBEDO_MAX : surface_mode == 4 ? 0.98 : BARK_ALBEDO_MAX;
     ALBEDO = min(ALBEDO, vec3(albedo_max));
-    ROUGHNESS = dry_fungal_cuticle ? max(rough, 0.93) : rough;
+    ROUGHNESS = (dry_fungal_cuticle && fungal_material_mode == 0) ? max(rough, 0.93) : rough;
     float is_bark = woody_surface ? 1.0 : 0.0;
     float depth_shade = clamp(1.0 - canopy_occlusion * (1.0 - clamp(obj_pos.y * 1.5, 0.0, 1.0)) * 0.75, 0.35, 1.0);
-    float ao = depth_shade * mix(0.48, 1.0, basal_contact);
-    if (surface_mode == 0 || surface_mode == 1) {
+    float ao = depth_shade * mix(0.64, 1.0, basal_contact);
+    if (surface_mode == 0) {
+        ao = mix(0.76, 1.0, basal_contact) * moss_ao_extra;
+    } else if (surface_mode == 1) {
         ao = mix(0.65, 1.0, basal_contact);
     }
-    AO = clamp(ao, 0.20, 1.0);
+    AO = clamp(ao * sc_cavity_ao, 0.20, 1.0);
     AO_LIGHT_AFFECT = mix(0.45, 0.65, is_bark);
     float repr_ao = 1.0;
     if (repr_skyvis_strength > 0.0) { // L1 cached occlusion (default off)
@@ -638,33 +924,172 @@ void fragment() {
         AO *= repr_ao;
         AO_LIGHT_AFFECT = min(AO_LIGHT_AFFECT, REPR_SKYVIS_LIGHT_AFFECT);
     }
-    float top_side = 1.0 - float(!FRONT_FACING || (UV2.y > 0.5 && UV2.x > 0.5 && UV2.x < 1.2));
+    float top_side = 1.0 - float(!FRONT_FACING || (!is_shoot_card && UV2.y > 0.5 && UV2.x > 0.5 && UV2.x < 1.2));
     float leaf_spec_top = mix(LEAF_SPEC_TOP_MIN, LEAF_SPEC_TOP_MAX, cuticle_sheen) + LEAF_SPEC_WAXY_ADD * waxiness;
     float leaf_spec = mix(LEAF_SPEC_BACK, leaf_spec_top, top_side);
     // A farina-coated blade is dust, not varnish: it keeps almost no specular lobe.
     if (leaf_pattern == 7) leaf_spec = mix(leaf_spec, 0.07, 0.86);
     float bark_spec = mix(BARK_SPEC_MAX, BARK_SPEC_MIN, smoothstep(0.55, 0.92, rough));
-    if (UV2.x > 2.5) bark_spec = BARK_SPEC_MIN;
-    if (UV2.x > 3.5) bark_spec = 0.50; // glossy black thorn cuticle
+    if (UV2.x > 2.5 && UV2.y <= 0.5) bark_spec = BARK_SPEC_MIN;
+    if (UV2.x > 3.5 && UV2.y <= 0.5) bark_spec = 0.50; // glossy black thorn cuticle
     float organ_spec = fruit_surface ? FRUIT_SPEC : stem_surface ? STEM_SPEC : flower_surface ? FLOWER_SPEC : leaf_spec;
     organ_spec = mix(organ_spec, 0.45, shape_gloss * (flower_surface || lamina_surface ? top_side : 0.0));
-    SPECULAR = surface_mode == 2 ? (woody_surface ? bark_spec : organ_spec) : surface_mode == 3 ? (dry_fungal_cuticle ? 0.0 : 0.12) : MOSS_LICHEN_SPEC;
+    if (is_shoot_card) {
+        SPECULAR = sc_spec;
+        RIM = sc_rim;
+        tissue_rim = sc_rim;
+    } else if (is_inflor_card) {
+        SPECULAR = mix(0.24, 0.16, in_stem_mask);
+        RIM = 0.24 * (1.0 - in_stem_mask);
+        tissue_rim = RIM;
+    } else {
+        SPECULAR = surface_mode == 2 ? (woody_surface ? bark_spec : organ_spec) : surface_mode == 3 ? (dry_fungal_cuticle && fungal_material_mode == 0 ? 0.0 : 0.12) : MOSS_LICHEN_SPEC;
+    }
+    if (is_velvet_flower) {
+        SPECULAR = 0.10;
+        RIM = 0.65;
+        tissue_rim = 0.65;
+        tissue_phase_mask = 0.85;
+        tissue_tau = 0.48;
+    }
     // Custom light(): the near-mirror wax lobe is only for fruit, waxy adaxial leaf faces, glossy shapes and slime.
     tissue_wax_off = 1.0;
-    if (fruit_surface || surface_mode == 4) tissue_wax_off = 0.0;
-    else if (lamina_surface || flower_surface) tissue_wax_off = 1.0 - waxiness * top_side;
+    if (fruit_surface || surface_mode == 4 || is_sundew_gland) tissue_wax_off = 0.0;
+    else if (is_shoot_card) tissue_wax_off = 1.0 - sc_wax_top;
+    else if (!is_inflor_card && !is_velvet_flower && (lamina_surface || flower_surface)) tissue_wax_off = 1.0 - waxiness * top_side;
+    CLEARCOAT = 0.0;
+    CLEARCOAT_ROUGHNESS = 0.0;
     float actual_leaf_trans = transmission >= 0.0 ? transmission : leaf_transmission;
     // Foliage (surface_mode 2) transmission is owned by light() in
     // leaf_direct_light.gdshaderinc; no built-in BACKLIGHT/SSS transmittance
     // duplicate and no residual c*0.02 leak when transmission is 0.
     BACKLIGHT = surface_mode == 2 ? vec3(0.0) : c * (surface_mode == 3 ? 0.18 : 0.05);
+    if (is_sundew_gland) {
+        CLEARCOAT = 1.0;
+        CLEARCOAT_ROUGHNESS = 0.03;
+        SPECULAR = 0.90;
+        RIM = 0.85;
+        tissue_rim = 0.85;
+        tissue_nonleaf_mask = 0.0;
+        tissue_wax_off = 0.0;
+        tissue_is_thick = 1.0;
+        tissue_phase_mask = 1.0;
+        tissue_tau = 0.22;
+        tissue_trans_tint_set = 1.0;
+        tissue_trans_tint = vec3(0.22, 0.95, 1.50);
+        SSS_STRENGTH = 0.85;
+        SSS_TRANSMITTANCE_COLOR = vec4(0.18, 0.72, 0.96, 1.0);
+        SSS_TRANSMITTANCE_DEPTH = 0.025;
+        SSS_TRANSMITTANCE_BOOST = 0.45;
+        BACKLIGHT = mix(c, vec3(0.16, 0.65, 0.95), 0.55) * 0.85;
+    }
+    if (surface_mode == 0) {
+        if (moss_material_mode == 1) {
+            float ndv_w = clamp(dot(wn, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+            float rim_damp = smoothstep(0.05, 0.35, ndv_w);
+            CLEARCOAT = 0.38 * rim_damp;
+            CLEARCOAT_ROUGHNESS = 0.20;
+            SPECULAR = 0.34 * rim_damp;
+            tissue_wax_off = 0.25;
+            tissue_phase_mask = 0.45;
+            tissue_tau = 0.65;
+            SSS_STRENGTH = 0.35;
+            BACKLIGHT = c * 0.22;
+        } else if (moss_material_mode == 2) {
+            RIM = 0.48;
+            tissue_rim = 0.48;
+            SPECULAR = 0.14;
+        } else if (moss_material_mode == 3) {
+            float ndv_d = clamp(dot(wn, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+            RIM = 0.36;
+            tissue_rim = 0.36;
+            SPECULAR = mix(0.22, 0.55, smoothstep(0.35, 0.85, 1.0 - rough)) * smoothstep(0.05, 0.35, ndv_d);
+            CLEARCOAT = 0.20 * smoothstep(0.45, 0.18, rough);
+            CLEARCOAT_ROUGHNESS = 0.12;
+        } else {
+            RIM = 0.16;
+            tissue_rim = 0.16;
+            tissue_phase_mask = 0.25;
+            tissue_tau = 0.85;
+        }
+    }
     if (surface_mode == 3 && ghost_membrane <= 0.5) {
-        // Warm fleshy subsurface glow. Fungal tissue is thin, damp and strongly
-        // translucent, so low sun reads as amber flesh rather than a matte cone.
-        BACKLIGHT = c * vec3(0.32, 0.20, 0.12);
-        SSS_STRENGTH = dry_fungal_cuticle ? 0.13 : 0.35;
-        SSS_TRANSMITTANCE_COLOR = vec4(0.42, 0.24, 0.12, 1.0);
-        SSS_TRANSMITTANCE_DEPTH = 0.22;
+        if (fungal_material_mode == 1) {
+            // Gelatinous wet SSS (rain_jelly)
+            float ndv_j = clamp(dot(wn, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0, 1.0);
+            float rim_damp_j = smoothstep(0.05, 0.35, ndv_j);
+            CLEARCOAT = 0.42 * rim_damp_j;
+            CLEARCOAT_ROUGHNESS = 0.16;
+            SPECULAR = 0.38 * rim_damp_j;
+            tissue_wax_off = 0.20;
+            tissue_is_thick = 1.0;
+            tissue_phase_mask = 0.90;
+            tissue_tau = 0.38;
+            tissue_trans_tint_set = 1.0;
+            tissue_trans_tint = clamp(c * 2.4 + vec3(0.22, 0.10, 0.26), vec3(0.15), vec3(1.5));
+            SSS_STRENGTH = 0.85;
+            BACKLIGHT = c * vec3(0.70, 0.45, 0.75) + vec3(0.05, 0.02, 0.06);
+            SSS_TRANSMITTANCE_COLOR = vec4(clamp(c * 2.2 + vec3(0.18, 0.08, 0.22), vec3(0.1), vec3(1.0)), 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.12;
+            SSS_TRANSMITTANCE_BOOST = 0.35;
+        } else if (fungal_material_mode == 2) {
+            // Vitreous translucent SSS (glass_antlers)
+            CLEARCOAT = 0.92;
+            CLEARCOAT_ROUGHNESS = 0.05;
+            SPECULAR = 0.55;
+            tissue_wax_off = 0.0;
+            tissue_is_thick = 1.0;
+            tissue_phase_mask = 0.90;
+            tissue_tau = 0.32;
+            tissue_trans_tint_set = 1.0;
+            tissue_trans_tint = vec3(0.68, 0.92, 1.10);
+            SSS_STRENGTH = 0.82;
+            BACKLIGHT = mix(c, vec3(0.32, 0.48, 0.56), 0.45) * 0.75;
+            SSS_TRANSMITTANCE_COLOR = vec4(0.68, 0.86, 0.96, 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.10;
+            SSS_TRANSMITTANCE_BOOST = 0.35;
+        } else if (fungal_material_mode == 3) {
+            // Slimy wet gleba cap vs matte fibrous veil/stipe (carrion_bell / reekhorn)
+            CLEARCOAT = fungi_gleba_cap * 0.48;
+            CLEARCOAT_ROUGHNESS = 0.18;
+            SPECULAR = mix(0.10, 0.42, fungi_gleba_cap);
+            tissue_wax_off = 1.0 - fungi_gleba_cap;
+            tissue_phase_mask = mix(0.45, 0.15, fungi_gleba_cap);
+            tissue_tau = 0.65;
+            SSS_STRENGTH = mix(0.42, 0.22, fungi_gleba_cap);
+            BACKLIGHT = mix(c * vec3(0.36, 0.28, 0.20), c * vec3(0.24, 0.14, 0.10), fungi_gleba_cap);
+            SSS_TRANSMITTANCE_COLOR = vec4(0.55, 0.45, 0.34, 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.18;
+        } else if (fungal_material_mode == 4) {
+            // Velvety dusty peridium with Fresnel sheen (duskpuff)
+            SPECULAR = 0.06;
+            RIM = 0.45;
+            tissue_rim = 0.45;
+            tissue_wax_off = 1.0;
+            SSS_STRENGTH = 0.18;
+            BACKLIGHT = c * vec3(0.24, 0.18, 0.14);
+            SSS_TRANSMITTANCE_COLOR = vec4(0.34, 0.24, 0.18, 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.26;
+        } else if (fungal_material_mode == 5) {
+            // Dewy viscid hygrophanous cap (dewbonnet)
+            CLEARCOAT = fungi_cap_mask * 0.72;
+            CLEARCOAT_ROUGHNESS = 0.10;
+            SPECULAR = mix(0.12, 0.48, fungi_cap_mask);
+            tissue_wax_off = 1.0 - fungi_cap_mask * 0.85;
+            tissue_phase_mask = mix(0.20, 0.75, fungi_cap_mask * fungi_rim);
+            tissue_tau = 0.55;
+            SSS_STRENGTH = mix(0.35, 0.65, fungi_cap_mask * fungi_rim);
+            BACKLIGHT = c * vec3(0.42, 0.32, 0.20) * (1.0 + fungi_cap_mask * fungi_rim * 0.8);
+            SSS_TRANSMITTANCE_COLOR = vec4(0.52, 0.36, 0.22, 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.18;
+        } else {
+            // Warm fleshy subsurface glow. Fungal tissue is thin, damp and strongly
+            // translucent, so low sun reads as amber flesh rather than a matte cone.
+            BACKLIGHT = c * vec3(0.32, 0.20, 0.12);
+            SSS_STRENGTH = dry_fungal_cuticle ? 0.13 : 0.35;
+            SSS_TRANSMITTANCE_COLOR = vec4(0.42, 0.24, 0.12, 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.22;
+        }
     }
     if (surface_mode == 4) {
         SSS_STRENGTH = 0.85;
@@ -681,10 +1106,17 @@ void fragment() {
         float membrane = (1.0 - step(0.5, UV2.x)) * step(0.5, UV2.y);
         float gill = step(0.5, UV2.x);
         float edge = membrane * smoothstep(0.40, 0.98, UV.y);
-        BACKLIGHT += vec3(0.14, 0.29, 0.38) * (0.40 * membrane + 0.65 * edge + 0.24 * gill);
-        SSS_TRANSMITTANCE_COLOR = vec4(0.60, 0.83, 0.95, 1.0);
-        SSS_TRANSMITTANCE_DEPTH = 0.14;
-        SSS_TRANSMITTANCE_BOOST = 0.25;
+        SPECULAR = mix(0.16, 0.34, membrane);
+        tissue_wax_off = 1.0 - membrane * 0.45;
+        tissue_phase_mask = 0.65 * membrane + 0.85 * edge + 0.35 * gill;
+        tissue_tau = 0.36;
+        tissue_trans_tint_set = 1.0;
+        tissue_trans_tint = vec3(0.64, 0.86, 0.98);
+        SSS_STRENGTH = 0.68;
+        BACKLIGHT += vec3(0.18, 0.34, 0.42) * (0.45 * membrane + 0.75 * edge + 0.28 * gill);
+        SSS_TRANSMITTANCE_COLOR = vec4(0.64, 0.86, 0.96, 1.0);
+        SSS_TRANSMITTANCE_DEPTH = 0.12;
+        SSS_TRANSMITTANCE_BOOST = 0.45;
     }
     float marked_nodule = step(1.30, UV2.x) * (1.0 - step(1.50, UV2.x)) * step(0.5, UV2.y);
     float gill_mask = step(0.5, UV2.x) * (1.0 - step(1.5, UV2.x));
@@ -719,29 +1151,39 @@ void fragment() {
     }
     n = finite_surface_normal(n, wn);
     NORMAL = finite_surface_normal((VIEW_MATRIX * vec4(n, 0.0)).xyz, vec3(0.0, 0.0, 1.0));
-    // Evaluate quad derivatives before per-fragment organ/face branches.
-    vec2 ux = dFdx(UV), uy = dFdy(UV);
-    vec3 px = dFdx(world_pos), py = dFdy(world_pos);
     vec3 normal_dx = dFdx(NORMAL), normal_dy = dFdy(NORMAL);
     float normal_variance = dot(normal_dx, normal_dx) + dot(normal_dy, normal_dy);
     if (!(normal_variance >= 0.0 && normal_variance < 1e12)) normal_variance = 0.0;
-    // Fiber axis for real leaf blades only. Reeds, stems, berries and
-    // underside organ tags retain isotropic cuticle reflectance.
-    if (surface_mode == 2 && UV2.y > .5 && UV2.x < 1.2 && FRONT_FACING) {
-        float det = ux.x * uy.y - uy.x * ux.y;
-        vec3 fiber_world = (px * uy.y - py * ux.y) /
+    // Fiber axis for real leaf blades and vegetative shoot cards only.
+    if (surface_mode == 2 && FRONT_FACING && (is_shoot_card || (!is_inflor_card && UV2.y > .5 && UV2.x < 1.2))) {
+        float det = frag_duv_dx.x * frag_duv_dy.y - frag_duv_dy.x * frag_duv_dx.y;
+        vec3 fiber_world = (frag_pw_dx * frag_duv_dy.y - frag_pw_dy * frag_duv_dx.y) /
             (abs(det) > 1e-7 ? det : 1.0);
         vec3 fiber_view = (VIEW_MATRIX * vec4(fiber_world, 0.0)).xyz;
         float fiber_len = length(fiber_view);
         if (fiber_len > 1e-5 && abs(det) > 1e-7) {
             tissue_fiber_view = fiber_view / fiber_len;
-            tissue_fiber_mask = 1.0;
+            tissue_fiber_mask = is_shoot_card ? 0.45 * sc_leaf_only : 1.0;
         }
     }
-    if (surface_mode == 2 && !woody_surface && UV2.y > .5 && UV2.x < 1.2) {
+    if (is_shoot_card) {
+        ROUGHNESS = clamp(sqrt(ROUGHNESS * ROUGHNESS + min(1.5 * normal_variance, 0.16)), sc_rough_floor, 0.96);
+    } else if (surface_mode == 2 && !woody_surface && !is_inflor_card && UV2.y > .5 && UV2.x < 1.2) {
         ROUGHNESS = clamp(sqrt(ROUGHNESS * ROUGHNESS + min(2.0 * normal_variance, .25)), leaf_floor, 1.0);
     }
     if (!(ROUGHNESS >= 0.0 && ROUGHNESS <= 1.0)) ROUGHNESS = 0.75;
+    if (corpse_decay > 0.0) {
+        vec2 dry_uv = UV2.y < -10.0 ? UV * vec2(13.0, 2.0) : UV * 5.0;
+        float dry = graph_plant_dryness(dry_uv, corpse_decay);
+        ALBEDO = graph_dead_plant_color(ALBEDO, dry_uv, dry, woody_surface);
+        ROUGHNESS = mix(ROUGHNESS, 0.88, dry);
+        SPECULAR = mix(SPECULAR, 0.12, dry);
+        tissue_phase_mask *= 1.0 - dry;
+        tissue_fiber_mask *= 1.0 - dry;
+        tissue_rim *= 1.0 - dry;
+        tissue_wax_off = mix(tissue_wax_off, 1.0, dry);
+        EMISSION *= 1.0 - dry;
+    }
     // Photographic/color modulation changes reflectance, never emission.
     // Bright plume/scan ratios must remain inside the diffuse energy budget.
     ALBEDO = clamp(ALBEDO, vec3(0.0), vec3(albedo_max));

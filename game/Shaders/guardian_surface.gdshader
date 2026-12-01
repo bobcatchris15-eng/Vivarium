@@ -1,4 +1,4 @@
-// Guardian surfaces: 0 keratin, 1 fur, 2 bristles, 3 hide, 4 corneal eye.
+// Guardian surfaces: 0 keratin, 1 fur, 2 bristles, 3 hide, 4 corneal eye, 5 dewdrop fallback.
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 uniform int mode = 0;
@@ -7,7 +7,7 @@ uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropi
 uniform bool has_albedo_texture = false;
 uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_normal_texture = false;
-uniform sampler2D roughness_texture : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D roughness_texture : hint_roughness_g, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_roughness_texture = false;
 uniform sampler2D ao_texture : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_ao_texture = false;
@@ -69,16 +69,26 @@ void fragment() {
     vec3 geom_n = normalize(NORMAL);
     vec3 n = geom_n;
     // Imported meshes need not have UV tangents. Construct an orthogonal strand
-    // frame from their local longitudinal axis, with a pole-safe fallback.
-    vec3 axis = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+    // frame aligned along limb axes on vertical limbs/flanks and longitudinally
+    // along the spine on dorsal/ventral surfaces (instance Basis has +Pi/2 X).
+    vec3 world_geom_n = normalize((INV_VIEW_MATRIX * vec4(geom_n, 0.0)).xyz);
+    vec3 spine_axis = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    vec3 limb_axis = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+    float spine_blend = smoothstep(0.28, 0.68, abs(world_geom_n.y));
+    vec3 axis = normalize(mix(limb_axis, spine_axis, spine_blend));
     vec3 t = axis - n * dot(axis, n);
     if (dot(t, t) < 0.001) {
-        axis = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+        axis = spine_axis;
         t = axis - n * dot(axis, n);
+        if (dot(t, t) < 0.001) {
+            t = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
+            t = t - n * dot(t, n);
+        }
     }
     t = normalize(t);
     vec3 b = normalize(cross(n, t));
     vec2 uv = UV;
+    float antialias = 1.0;
     if (mode == 1 || mode == 2) {
         // Three bounded depth steps suggest overlapping strands on the existing
         // skin; keep texture UVs unshifted so atlas seams never bleed across cards.
@@ -88,7 +98,7 @@ void fragment() {
             strand_uv -= view_slope * (1.0 - strand_height(strand_uv)) * 0.00035;
         }
         float frequency = strand_density * 6.2831853;
-        float antialias = 1.0 - smoothstep(0.4, 1.6, fwidth(uv.x) * strand_density);
+        antialias = 1.0 - smoothstep(0.4, 1.6, max(fwidth(uv.x), fwidth(uv.y) * 0.35) * strand_density);
         float ripple = cos(strand_uv.x * frequency + sin(strand_uv.y * 47.0) * 0.8) * antialias;
         n = normalize(n + b * ripple * mix(0.075, 0.025, surface_wetness));
     }
@@ -129,9 +139,10 @@ void fragment() {
             * mix(0.88, 1.0, smoothstep(0.25, 0.75, pore * striae_aa));
     }
     if (mode == 1 || mode == 2) {
-        // Inter-strand root occlusion: the coat reads as deep pile rather than a
-        // painted shell, and the authored albedo still dominates the tips.
-        AO = mix(0.42, 1.0, strand_height(uv)) * AO;
+        // Inter-strand root occlusion: attenuate by antialias (and soften further
+        // when an authored fur normal map already carries directional relief).
+        float ao_floor = has_normal_texture ? 0.80 : 0.62;
+        AO = mix(1.0, mix(ao_floor, 1.0, strand_height(uv)), antialias) * AO;
         // Grazing-angle velvet/plumage scattering lifts the silhouette edge.
         RIM = mix(0.05, 0.18, pow(1.0 - max(dot(n, VIEW), 0.0), 2.0));
         RIM_TINT = 0.75;
@@ -146,7 +157,7 @@ void fragment() {
     vec3 col = base_color * vertex_color;
     if (has_albedo_texture) col *= texture(albedo_texture, uv).rgb;
     if (has_ao_texture) AO *= texture(ao_texture, uv).r;
-    if (mode != 4) {
+    if (mode != 4 && mode != 5) {
         // Ventral/paw mud and residual moisture: damp soil clings to the underside
         // and darkens saturated fur and scale edges instead of reading as varnish.
         vec3 world_n = normalize((INV_VIEW_MATRIX * vec4(geom_n, 0.0)).xyz);
@@ -157,7 +168,7 @@ void fragment() {
     }
     if (has_emission_texture) EMISSION = texture(emission_texture, uv).rgb * emission_energy;
     float rgh = roughness_mul;
-    if (has_roughness_texture) rgh *= texture(roughness_texture, uv).r;
+    if (has_roughness_texture) rgh *= texture(roughness_texture, uv).g;
     // Geometric / normal-map variance roughness filtering (Toksvig) to prevent specular aliasing.
     vec3 dnx = dFdx(n);
     vec3 dny = dFdy(n);
@@ -168,15 +179,17 @@ void fragment() {
     ROUGHNESS = clamp(rgh, min_rgh, 1.0);
     METALLIC = 0.0;
     SPECULAR = specular * (mode == 0 ? 0.80 : (mode == 3 ? 0.52 : 0.32));
-    SSS_STRENGTH = mode == 0 ? 0.55 : (mode == 3 ? 0.22 : 0.16);
-    BACKLIGHT = col * (mode == 0 ? vec3(0.38, 0.20, 0.05) : (mode == 3 ? vec3(0.18, 0.08, 0.05) : vec3(0.08)));
+    float keratin_coat = mode == 0 ? smoothstep(0.70, 0.45, ROUGHNESS) : 0.0;
+    float horn_sss_gate = mode == 0 ? smoothstep(0.86, 0.72, ROUGHNESS) : 0.0;
+    SSS_STRENGTH = mode == 0 ? mix(0.22, 0.72, horn_sss_gate) : (mode == 3 ? 0.22 : 0.16);
+    BACKLIGHT = col * (mode == 0 ? vec3(0.38, 0.20, 0.05) * mix(0.30, 1.0, horn_sss_gate) : (mode == 3 ? vec3(0.18, 0.08, 0.05) : vec3(0.08)));
     if (mode == 0) {
         // Edge-thinning amber translucency: horn, claw and bill margins are thin
         // enough to glow when lit through, while the thick core stays opaque.
         float edge_thin = pow(1.0 - max(dot(n, VIEW), 0.0), 2.4);
-        BACKLIGHT += col * vec3(0.55, 0.26, 0.07) * (0.18 + 0.82 * edge_thin) * 0.42;
+        BACKLIGHT += col * vec3(0.55, 0.26, 0.07) * (0.18 + 0.82 * edge_thin) * 0.42 * horn_sss_gate;
     }
-    CLEARCOAT = mode == 0 ? 0.12 : 0.0;
+    CLEARCOAT = mode == 0 ? 0.12 * keratin_coat : 0.0;
     CLEARCOAT_ROUGHNESS = 0.28;
     if (mode == 4) {
         // Snell refraction through a convex tear-film into a recessed iris.
@@ -235,8 +248,10 @@ void fragment() {
 
             float pupil_radius = mix(0.19, 0.105, clamp(day_night, 0.0, 1.0));
             float fibers = 0.84 + 0.10 * sin(theta * 93.0 + r * 130.0) + 0.06 * sin(theta * 157.0);
-            vec3 pigment = max(col * 1.65, vec3(0.52, 0.30, 0.09) * (0.85 + 0.15 * vertex_color.r));
-            vec3 iris = mix(vec3(0.18, 0.095, 0.03), pigment, 0.65) * fibers;
+            bool olive_iris = col.g > col.r * 0.85 && base_luma > 0.05;
+            vec3 pigment = olive_iris ? col * 1.65 : max(col * 1.65, vec3(0.52, 0.30, 0.09) * (0.85 + 0.15 * vertex_color.r));
+            vec3 limbal = olive_iris ? col * 0.45 : vec3(0.18, 0.095, 0.03);
+            vec3 iris = mix(limbal, pigment, 0.65) * fibers;
             iris *= mix(1.0, 0.20, smoothstep(0.34, 0.48, r));
             ALBEDO = mix(vec3(0.004, 0.005, 0.008), iris, smoothstep(pupil_radius, pupil_radius + 0.018, r));
         }
@@ -259,6 +274,21 @@ void fragment() {
         vec3 catch_tint = mix(vec3(0.62, 0.76, 0.95), vec3(1.0, 0.94, 0.85), clamp(eye_refl.y * 1.4, 0.0, 1.0));
         EMISSION += catch_tint * (sky * 0.14 + hotspot * 0.85) * (0.35 + 0.65 * eye_fresnel)
             * mix(0.45, 1.0, day_night);
+    } else if (mode == 5) {
+        // Glossy refractive-water fallback if guardian_surface.gdshader is bound with mode = 5.
+        vec3 drop_world_n = normalize((INV_VIEW_MATRIX * vec4(n, 0.0)).xyz);
+        vec3 drop_view = normalize(CAMERA_POSITION_WORLD - world_pos);
+        vec3 drop_refl = reflect(-drop_view, drop_world_n);
+        float drop_fresnel = 0.0204 + 0.9796 * pow(1.0 - max(dot(n, VIEW), 0.0), 5.0);
+        float sky = smoothstep(-0.10, 0.92, drop_refl.y);
+        vec3 sky_tint = mix(vec3(0.62, 0.76, 0.95), vec3(1.0, 0.96, 0.88), clamp(drop_refl.y * 1.4, 0.0, 1.0));
+        ALBEDO = mix(vec3(0.08, 0.14, 0.16), sky_tint, drop_fresnel * 0.7);
+        ROUGHNESS = 0.03;
+        SPECULAR = 0.95;
+        METALLIC = 0.0;
+        CLEARCOAT = 1.0;
+        CLEARCOAT_ROUGHNESS = 0.02;
+        EMISSION += sky_tint * (0.18 * sky + 0.35 * drop_fresnel) * mix(0.45, 1.0, day_night);
     } else {
         // Soaked fur/feathers darken but do not turn black; the coat keeps its
         // hue, and the film roughness carries the sheen.
@@ -284,8 +314,8 @@ void light() {
     vec3 h = half_sum / max(length(half_sum), 0.0001);
     float nv = max(dot(NORMAL, VIEW), 0.01);
     float vh = max(dot(VIEW, h), 0.0);
-    // Explicit tear/water/keratin film lobe: active on corneal eyes, wet coats, and lightly on keratin.
-    float dry_film = mode == 4 ? 1.0 : (mode == 0 ? 0.12 : 0.0);
+    // Explicit tear/water/keratin film lobe: active on corneal eyes, wet coats, and smooth keratin (gated off on matte stone/bark shells).
+    float dry_film = (mode == 4 || mode == 5) ? 1.0 : (mode == 0 ? 0.12 * smoothstep(0.70, 0.45, ROUGHNESS) : 0.0);
     float film = max(dry_film, surface_wetness * 0.85);
     float film_fresnel = 0.04 + 0.96 * pow(1.0 - vh, 5.0);
     if (film > 0.001 && nl > 0.0) {

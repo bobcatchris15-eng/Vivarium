@@ -7,6 +7,7 @@ using Vivarium.Sim.Core;
 using Vivarium.Sim.Flora;
 using Vivarium.Sim.Repr;
 using Vivarium.Sim.Repr.Light;
+using Vivarium.Sim.Repr.Plant;
 using Vivarium.Sim.World;
 
 namespace Vivarium.Repr;
@@ -441,26 +442,44 @@ public sealed partial class WorldLightCache : Node
         _seenIds.Clear();
         foreach (var dead in world.DeadFlora.Items)
         {
+            var species = world.Content.FloraOrThrow(dead.SpeciesId);
+            double decay = DeadPlantPose.Decay(dead.Stage, dead.StageProgress);
+            double foliage = DeadPlantPose.LeafRetention(species, decay);
+            double lean = DeadPlantPose.Lean(dead.Stage, dead.StageProgress, 0);
+            double fall = Math.Sin(lean);
+            double h = dead.OriginalHeight * Math.Cos(lean) * (.44 + .56 * foliage)
+                * DeadPlantPose.HeightAboveGroundScale(dead.Stage, dead.StageProgress);
+            double width = dead.OriginalRadius * (.20 + .80 * Math.Sqrt(foliage));
+            double length = width + fall * dead.OriginalHeight * .46;
+            int opacityBin = (int)Math.Round(16 * (.70 * foliage + .10) * (1 - .65 * fall) * Math.Sqrt(dead.RemainingFraction));
+            if (opacityBin == 0 || width < .025) continue;
             _seenIds.Add(dead.Id);
-            double remain = Math.Sqrt(Math.Clamp(dead.RemainingFraction, 0.0, 1.0));
-            double r = dead.OriginalRadius * (0.82 + 0.18 * remain);
-            double h = dead.OriginalHeight * (0.78 + 0.22 * remain);
-            if (h < 0.05) continue;
 
-            double groundY = world.GroundHeight(dead.Position);
-            ulong sig = HashPlant(dead.X, groundY, dead.Z, r, h, (int)dead.Stage);
+            double c = Math.Cos(dead.CollapseHeading), s = Math.Sin(dead.CollapseHeading);
+            double x = dead.X + c * dead.OriginalHeight * fall * .43;
+            double z = dead.Z + s * dead.OriginalHeight * fall * .43;
+            var groundPos = new Vec2(x, z);
+            double groundY = world.GroundHeight(groundPos);
+            if (!double.IsFinite(groundY)) groundY = world.GroundHeight(dead.Position);
+            ulong sig = Mix(HashPlant(x, groundY, z, width, h, opacityBin), (long)Math.Round(length * 25));
             if (_deadFloraSignatures.TryGetValue(dead.Id, out ulong prev) && prev == sig) continue;
 
-            var xf = MakeCanopyTransform(dead.X, groundY, dead.Z, Math.Max(0.05, r), Math.Max(0.05, h * 0.75), dead.Id.Value);
+            // A thin, elongated occluder moves with the crown as the corpse falls.
+            var xf = new double[]
+            {
+                c * length, 0, -s * width, x,
+                0, Math.Max(.045, h), 0, groundY,
+                s * length, 0, c * width, z
+            };
             ulong srcId = DeadFloraSourceTag | dead.Id.Value;
-            if (worker.TrySet(srcId, UnitCanopyPositions, UnitCanopyIndices, xf, LeafOpacity * 0.75))
+            if (worker.TrySet(srcId, UnitCanopyPositions, UnitCanopyIndices, xf, LeafOpacity * opacityBin / 16.0))
             {
                 _deadFloraSignatures[dead.Id] = sig;
             }
             else
             {
                 PendingRetriedCount++;
-                break;
+                return;
             }
         }
 

@@ -86,14 +86,14 @@
   "visual": {
     "model": "moth",
     "baseColor": [
-      0.58,
-      0.55,
-      0.48
+      0.76,
+      0.8,
+      0.76
     ],
     "ornamentColor": [
-      0.88,
-      0.82,
-      0.63
+      0.86,
+      0.84,
+      0.92
     ],
     "animation": {
       "family": "flight",

@@ -80,7 +80,8 @@ public sealed class FloraVisualProfile
 
     private static bool IsNonVascularId(string id) =>
         id.Contains("moss") || id.Contains("lichen") || id.Contains("fungus") || id.EndsWith("bonnet")
-        || id is "dewbonnet" or "carrion_bell" or "glass_antlers" or "rain_jelly" or "bonecup" or "embercup" or "ghostbonnet";
+        || id is "dewbonnet" or "carrion_bell" or "glass_antlers" or "rain_jelly" or "bonecup" or "embercup" or "ghostbonnet"
+        or "ashcomb" or "barrowbole" or "candlecoral" or "cradlecup" or "duskpuff" or "reekhorn" or "starsplit" or "slickmantle";
 
     public static string DetermineMorphologicalFamily(string id, FloraSpeciesDef? sp = null, int leafType = 0)
     {
@@ -220,21 +221,25 @@ public sealed class FloraVisualProfile
 
     private void ApplyContentLeaf(FloraSpeciesDef? sp)
     {
-        if (sp?.Leaf is not { } lm) return;
-        LeafClass = (int)lm.Class;
-        Volumetric = lm.Class == LeafOpticsClass.Thick;
-        ThicknessMm = new[] { (float)lm.LaminaThicknessMm, (float)lm.MidribThicknessMm, (float)lm.EdgeThicknessMm };
-        RoughnessParams = new[] { (float)lm.FrontRoughness, (float)lm.BackRoughness, (float)lm.VeinRoughness, (float)lm.WaxRoughness };
-        TransmissionColor = new[] { (float)lm.TransmissionColor[0], (float)lm.TransmissionColor[1], (float)lm.TransmissionColor[2] };
-        CurlParams = new[] { (float)lm.CurlEdgeDeg, (float)lm.CurlCup, (float)lm.CurlDroop };
-        Farina = (float)lm.Farina;
-        Turgor = (float)lm.Turgor;
-        SpecularF0 = (float)lm.SpecularF0;
-        CuticleSheen = (float)lm.CuticleSheen;
-        DiffuseWrap = lm.Class == LeafOpticsClass.Thin ? 0.55f : 0.20f;
-        Roughness = (float)lm.FrontRoughness;
-        BackRoughness = (float)lm.BackRoughness;
-        Transmission = (float)lm.TransmissionStrength;
+        var leaf = FloraSurfaceProfiles.Leaf(Species);
+        var optics = FloraSurfaceProfiles.ResolveLeafOptics(Species, sp, leaf);
+        LeafClass = optics.LeafClass;
+        Volumetric = optics.LeafClass == (int)LeafOpticsClass.Thick;
+        ThicknessMm = new[] { optics.ThicknessMm.X, optics.ThicknessMm.Y, optics.ThicknessMm.Z };
+        RoughnessParams = new[] { optics.RoughnessParams.X, optics.RoughnessParams.Y, optics.RoughnessParams.Z, optics.RoughnessParams.W };
+        TransmissionColor = new[] { optics.TransmissionColor.X, optics.TransmissionColor.Y, optics.TransmissionColor.Z };
+        Farina = optics.Farina;
+        Turgor = optics.Turgor;
+        SpecularF0 = optics.SpecularF0;
+        CuticleSheen = optics.CuticleSheen;
+        DiffuseWrap = optics.DiffuseWrap;
+        Roughness = optics.FrontRoughness;
+        BackRoughness = optics.BackRoughness;
+        Transmission = optics.TransmissionStrength;
+        if (sp?.Leaf is { } lm)
+        {
+            CurlParams = new[] { (float)lm.CurlEdgeDeg, (float)lm.CurlCup, (float)lm.CurlDroop };
+        }
     }
 
     public static FloraVisualProfile Synthesize(string id, FloraSpeciesDef? sp = null)
@@ -397,7 +402,7 @@ public sealed class FloraVisualProfile
         var top = Species == "lanternbrush" ? FloraSurfaceProfiles.Leaf(Species).Top : new Vector3(Top[0], Top[1], Top[2]);
         var back = Species == "lanternbrush" ? FloraSurfaceProfiles.Leaf(Species).Back : new Vector3(Back[0], Back[1], Back[2]);
         // Own compact pool (baked from this species' masters, colour kept): texture carries colour.
-        bool ownPool = poolSp == Species && colorPool.GetWidth() == 512;
+        bool ownPool = poolSp == Species && colorPool.GetWidth() == 512 && Species != "bannerreed";
         mat.SetShaderParameter("tissue_albedo_mode", ownPool ? 1f : 0f);
         mat.SetShaderParameter("tissue_gain", ownPool ? OwnPoolGain(Species) : 1f);
         // Generated masters are photographic and slightly muted; a modest lift keeps species apart at distance.
@@ -415,6 +420,8 @@ public sealed class FloraVisualProfile
         mat.SetShaderParameter("canopy_occlusion", CanopyOcclusion);
         mat.SetShaderParameter("volumetric", Volumetric);
         mat.SetShaderParameter("leaf_variegation", FloraSurfaceProfiles.Variegation(Species));
+        mat.SetShaderParameter("leaf_type", FloraSurfaceProfiles.Leaf(Species).Type);
+        mat.SetShaderParameter("leaf_pattern", FloraSurfaceProfiles.LeafPattern(Species));
         mat.SetShaderParameter("leaf_class", LeafClass);
         mat.SetShaderParameter("leaf_thickness_mm", new Vector3(ThicknessMm[0], ThicknessMm[1], ThicknessMm[2]));
         mat.SetShaderParameter("leaf_roughness_params", new Vector4(RoughnessParams[0], RoughnessParams[1], RoughnessParams[2], RoughnessParams[3]));
@@ -424,6 +431,7 @@ public sealed class FloraVisualProfile
         mat.SetShaderParameter("leaf_turgor", Turgor);
         mat.SetShaderParameter("tissue_material_f0", SpecularF0);
         if (DiffuseWrap > 0f) mat.SetShaderParameter("tissue_diffuse_wrap", DiffuseWrap);
+        ShootCardTextureCache.TryBind(mat, Species);
         return mat;
     }
 

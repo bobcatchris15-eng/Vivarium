@@ -223,7 +223,7 @@ public sealed partial class PlantAssemblyRenderer : Node3D
     {
         PlantId = p.PlantId, WorldSeed = p.WorldSeed, SpeciesId = p.SpeciesId,
         StructureVersion = p.StructureVersion, GrowthVersion = p.GrowthVersion,
-        Position = p.Position, Yaw = p.Yaw, Scale = p.Scale,
+        Position = p.Position, Yaw = p.Yaw, Scale = p.Scale, Decay = p.Decay,
         Organs = (Organ[])p.Organs.Clone(), Shapes = p.Shapes, LocalBounds = p.LocalBounds,
         LeafArea = p.LeafArea, WoodVolume = p.WoodVolume, Height = p.Height, CrownRadius = p.CrownRadius,
     };
@@ -440,7 +440,7 @@ public sealed partial class PlantAssemblyRenderer : Node3D
                 if (asm.Wood.VertexCount > 0)
                 {
                     if (!res.Wood.TryGetValue(p.SpeciesId, out var wood)) res.Wood[p.SpeciesId] = wood = new MeshData();
-                    AppendWood(wood, asm.Wood, cs, sn, k, tx, ty, tz);
+                    AppendWood(wood, asm.Wood, cs, sn, k, tx, ty, tz, p.Decay);
                 }
 
                 foreach (var f in asm.Instances)
@@ -462,7 +462,8 @@ public sealed partial class PlantAssemblyRenderer : Node3D
                     var buf = g.Buf;
                     for (int i = 0; i < 12; i++) buf.Add((float)m[i]);
                     buf.Add(1f); buf.Add(1f); buf.Add(1f); buf.Add(1f);
-                    buf.Add((f.Seed & 0xFFFF) / 65535f);
+                    // A negative variation channel marks a dead organ while preserving maturity and seed.
+                    buf.Add(p.Decay > 0 ? -p.Decay : (f.Seed & 0xFFFF) / 65535f);
                     buf.Add(Math.Clamp(f.Health, 0f, 1f));
                     buf.Add(Math.Clamp(f.Maturity, 0f, 1f));
                     buf.Add(((f.Seed >> 16) & 0xFFFF) / 65536f + 1f / 131072f);
@@ -497,7 +498,7 @@ public sealed partial class PlantAssemblyRenderer : Node3D
         return res;
     }
 
-    private static void AppendWood(MeshData dst, MeshData src, double cs, double sn, double k, double tx, double ty, double tz)
+    private static void AppendWood(MeshData dst, MeshData src, double cs, double sn, double k, double tx, double ty, double tz, float decay)
     {
         int b0 = dst.VertexCount;
         int n = src.VertexCount;
@@ -508,7 +509,7 @@ public sealed partial class PlantAssemblyRenderer : Node3D
             var p = new Vec3(k * (cs * x + sn * z) + tx, k * y + ty, k * (-sn * x + cs * z) + tz);
             var nn = new Vec3(cs * nx + sn * nz, ny, -sn * nx + cs * nz);
             dst.AddVertex(p, nn, src.Colors[v * 4], src.Colors[v * 4 + 1], src.Colors[v * 4 + 2], src.Colors[v * 4 + 3],
-                src.UV[v * 2] * k, src.UV[v * 2 + 1], src.UV2[v * 2], src.UV2[v * 2 + 1]);
+                src.UV[v * 2] * k, src.UV[v * 2 + 1], src.UV2[v * 2], decay > 0 ? -10 - decay : src.UV2[v * 2 + 1]);
         }
         foreach (int i in src.Indices) dst.Indices.Add(b0 + i);
     }

@@ -86,7 +86,7 @@ public static class PlantMath
 /// </summary>
 public sealed class PotOrgan
 {
-    public int Gen, Parent = -1;
+    public int Gen, Parent = -1, AttachedTo = -1;
     public OrganType Type;
     public Tissue Tissue;
     public OrganFlags Flags;
@@ -251,6 +251,7 @@ public sealed class PlanBuilder
             c.Emerge /= growthWindow;
             c.Dur /= growthWindow;
             c.Parent = p.Parent < 0 ? -1 : newIndex[p.Parent];
+            c.AttachedTo = p.AttachedTo < 0 ? -1 : newIndex[p.AttachedTo];
             c.Gen = items.Count;
             items.Add(c);
         }
@@ -347,10 +348,28 @@ public sealed class PlanBuilder
             }
         }
 
+        int RootAttached(int idx)
+        {
+            int cur = idx;
+            for (int hop = 0; hop < items.Count && items[cur].AttachedTo >= 0; hop++)
+                cur = items[cur].AttachedTo;
+            return cur;
+        }
+
         for (int i = 0; i < items.Count; i++)
         {
             var o = items[i];
             if (!o.IsBlade) continue;
+            if (o.AttachedTo >= 0)
+            {
+                int root = RootAttached(i);
+                if (root != i && items[root].IsBlade && (items[root].P1 - items[root].P0).Length >= 1e-9)
+                    continue;
+                var attachedMid = (o.P0 + o.P1) * 0.5;
+                AddSegment(o.P0, attachedMid, 0.5 * o.R0, i);
+                AddSegment(attachedMid, o.P1, 0.5 * o.R0, i);
+                continue;
+            }
             var v = o.P1 - o.P0;
             double len = v.Length;
             if (len < 1e-9) continue;
@@ -389,9 +408,32 @@ public sealed class PlanBuilder
             o.T0 = dn;
             o.T1 = dn;
             o.Up = PlantMath.Rotate(o.Up, Vec3.Up, bestYaw);
+            if (Math.Abs(bestYaw) > 1e-12)
+            {
+                for (int cIdx = 0; cIdx < items.Count; cIdx++)
+                {
+                    if (cIdx == i || items[cIdx].AttachedTo < 0) continue;
+                    if (RootAttached(cIdx) != i) continue;
+                    var c = items[cIdx];
+                    c.P0 = o.P0 + PlantMath.Rotate(c.P0 - o.P0, Vec3.Up, bestYaw);
+                    c.P1 = o.P0 + PlantMath.Rotate(c.P1 - o.P0, Vec3.Up, bestYaw);
+                    c.T0 = PlantMath.Rotate(c.T0, Vec3.Up, bestYaw);
+                    c.T1 = PlantMath.Rotate(c.T1, Vec3.Up, bestYaw);
+                    c.Up = PlantMath.Rotate(c.Up, Vec3.Up, bestYaw);
+                }
+            }
             var mid = o.P0 + dn * (len * 0.5);
             AddSegment(o.P0, mid, 0.5 * o.R0, i);
             AddSegment(mid, o.P1, 0.5 * o.R0, i);
+            for (int cIdx = 0; cIdx < items.Count; cIdx++)
+            {
+                if (cIdx == i || items[cIdx].AttachedTo < 0) continue;
+                var c = items[cIdx];
+                if (!c.IsBlade || RootAttached(cIdx) != i) continue;
+                var cMid = (c.P0 + c.P1) * 0.5;
+                AddSegment(c.P0, cMid, 0.5 * c.R0, cIdx);
+                AddSegment(cMid, c.P1, 0.5 * c.R0, cIdx);
+            }
         }
     }
 }

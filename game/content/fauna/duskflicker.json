@@ -87,13 +87,13 @@
     "model": "midge",
     "baseColor": [
       0.18,
-      0.2,
-      0.22
+      0.14,
+      0.12
     ],
     "ornamentColor": [
-      0.7,
-      0.76,
-      0.82
+      0.86,
+      0.78,
+      0.54
     ],
     "animation": {
       "family": "flight",

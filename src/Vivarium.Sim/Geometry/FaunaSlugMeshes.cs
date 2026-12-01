@@ -30,7 +30,8 @@ public static partial class OrganismMeshes
         {
             var row=rings[i];double angle=Math.Tau*j/sides;
             double vertical=Math.Pow((Math.Sin(angle)+1)*.5,.78);
-            double width=row[1]*(1+.16*(1-vertical));
+            double pleat=vertical<.18?1+.045*Math.Sin(row[0]*75.0)*(1-vertical/.18):1;
+            double width=row[1]*(1+.16*(1-vertical))*pleat;
             var p=new Vec3(row[0],.002+row[2]*vertical,width*Math.Cos(angle));
             double region=vertical<.20?3:row[0]>-.025&&row[0]<.295?5:1;
             m.AddVertex(p,Vec3.Up,Body,0,(p.X+.535)/.975,(double)j/sides,region,0);
@@ -65,6 +66,18 @@ public static partial class OrganismMeshes
             var tip=new Vec3(.493,.245,.126*side);
             DetailedTube(m,root,new[]{root,new Vec3(.380,.151,.068*side),new Vec3(.447,.218,.102*side),tip},
                 new[]{.015,.012,.008,.0048},region:1,role:3,sides:12);
+            // 3-lobed translucent dew-crown calyx + refractive droplet tips (regions 8 & 9, role 3)
+            for(int lobe=0;lobe<3;lobe++)
+            {
+                double ca=lobe*Math.Tau/3.0+0.35*side;
+                var lobeDir=new Vec3(Math.Cos(ca)*.014,.014,Math.Sin(ca)*.014*side);
+                var lobeMid=tip+lobeDir*.55;
+                var lobeTip=tip+lobeDir;
+                DetailedTube(m,root,new[]{tip,lobeMid,lobeTip},new[]{.0045,.0062,.0022},region:8,role:3,sides:6);
+                int dropFirst=m.VertexCount;
+                BodySegment(m,lobeTip+new Vec3(0,.0025,0),new Vec3(.0042,.0045,.0042),6,10,(a,b)=>Region(a,b,9));
+                AttachSpan(m,dropFirst,root,3);
+            }
             SensoryEye(m,tip,new Vec3(.0065,.006,.006),root);
             var lower=new Vec3(.388,.035,.052*side);
             DetailedTube(m,lower,new[]{lower,new Vec3(.435,.047,.077*side),new Vec3(.480,.039,.105*side)},

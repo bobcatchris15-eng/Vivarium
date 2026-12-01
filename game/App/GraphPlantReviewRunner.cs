@@ -20,6 +20,7 @@ public static class GraphPlantReviewRunner
     {
         Directory.CreateDirectory(directory);
         DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled); Engine.MaxFps=30;
+        bool corpseProof = Main.UserArgs.Contains("--graph-dead-proof");
         var descriptor=new WorldDescriptor { Diameter=9,CellSize=.1,Seed=804584441,PilotTreeId="none",GuardianId="none",
             Terrain=new TerrainProfile { BaseHeight=.3,Relief=0,MicroRelief=0 },
             Water=new WaterConfig { WaterTable=0,Infiltration=0,Evaporation=0 } };
@@ -34,8 +35,17 @@ public static class GraphPlantReviewRunner
         }
         var plants=new List<FloraIndividual>();
         string[] species={"glowbriar","moonfern","shadebell"};
-        for(int s=0;s<3;s++)for(int age=0;age<3;age++)plants.Add(Plant(species[s],(s-1)*2.4,(age-1)*2,.3+.35*age));
-        bool catalogProof=Main.UserArgs.Contains("--graph-catalog-proof");
+        if (corpseProof)
+        {
+            plants.Add(Plant("rainshield", -2.0, -.1, .9));
+            plants.Add(Plant("moonbark", 1.0, -1.55, 1));
+            plants.Add(Plant("quillsedge", 2.4, 1.55, 1));
+        }
+        else
+        {
+            for(int s=0;s<3;s++)for(int age=0;age<3;age++)plants.Add(Plant(species[s],(s-1)*2.4,(age-1)*2,.3+.35*age));
+        }
+        bool catalogProof=!corpseProof&&Main.UserArgs.Contains("--graph-catalog-proof");
         if(catalogProof)
         {
             int slot=0, waterSlot=0;
@@ -121,6 +131,60 @@ public static class GraphPlantReviewRunner
             session.CameraRig.LookAtPoint(eye,target);await Frames(50);
             await host.ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
             using var image=host.GetViewport().GetTexture().GetImage();image.SavePng(Path.Combine(directory,name+".png"));
+        }
+        if (corpseProof)
+        {
+            await Settle(population);
+            var renderer = flora.GraphPlants!;
+
+            var rainFocus = new Vector3(-2.0f, .92f, .27f);
+            var rainEye = new Vector3(-.28f, 2.1f, 3.25f);
+            var overviewEye = new Vector3(5.5f, 4.05f, 6.3f);
+            var overviewFocus = new Vector3(0, 1.28f, .15f);
+            await Shot("rainshield_living", rainEye, rainFocus);
+            var living = plants.Select(p => renderer.InspectPlant(p.Id.Value)!).ToArray();
+            var corpses = new List<DeadPlant>();
+            foreach (var plant in plants)
+            {
+                if (!world.FloraSystem.Kill(plant, "review"))
+                    throw new InvalidOperationException("Could not kill " + plant.SpeciesId);
+                var corpse = world.DeadFlora.Get(plant.Id)!;
+                if (corpse.AgeAtDeath != plant.Age)
+                    throw new InvalidOperationException("Death changed the biological age of " + plant.SpeciesId);
+                corpse.CollapseHeading = Math.PI / 2;
+                corpses.Add(corpse);
+            }
+            await Settle(population);
+            for (int i = 0; i < corpses.Count; i++)
+            {
+                var dead = renderer.InspectPlant(corpses[i].Id.Value)!;
+                if (dead.Decay <= 0 || dead.Yaw != living[i].Yaw || dead.Position != living[i].Position
+                    || dead.Organs.Length != living[i].Organs.Length
+                    || dead.Organs.Where((o, index) => o.Seed != living[i].Organs[index].Seed).Any()
+                    || flora.HasLegacyLayer(dead.SpeciesId))
+                    throw new InvalidOperationException("Death changed the original plant identity or used a legacy mesh");
+            }
+
+            foreach (var (stage, progress) in new[] {
+                (DeadPlantStage.StandingDead, .76), (DeadPlantStage.Collapsing, .58),
+                (DeadPlantStage.Fallen, .30), (DeadPlantStage.AdvancedDecay, .72) })
+            {
+                foreach (var corpse in corpses) { corpse.Stage = stage; corpse.StageProgress = progress; }
+                flora.InvalidateGraphInputs();
+                await Settle(population);
+                string label = stage.ToString().ToLowerInvariant();
+                await Shot("world_" + label, overviewEye, overviewFocus);
+                if (stage != DeadPlantStage.Collapsing) await Shot("rainshield_" + label, rainEye, rainFocus);
+            }
+            double coarseBefore = world.Tally.CorpseToLitter;
+            world.DeadFloraSystem.Step(10000 * SimUnits.Day);
+            await Settle(0);
+            if (world.DeadFlora.Count != 0 || world.Tally.CorpseToLitter <= coarseBefore
+                || corpses.Any(c => renderer.InspectPlant(c.Id.Value) != null))
+                throw new InvalidOperationException("Assimilation did not clear the corpses and return litter");
+            GD.Print("GRAPH_DEAD_FLORA_OK live_handoff=3 stages=4 assimilation=true");
+            host.GetTree().Quit(0);
+            return;
         }
         var eye=new Vector3(6,4.2f,7);var target=new Vector3(0,.9f,0);
         await Shot("initial",eye,target);await Settle(population);

@@ -46,6 +46,7 @@ varying float anim_role;
 varying float motion_amount;
 varying vec3 skin_position;
 varying vec3 physical_skin_position;
+varying vec3 local_normal;
 
 #include "res://Shaders/fauna_joint_ik.gdshaderinc"
 
@@ -154,6 +155,18 @@ vec2 spine_wave_slope(float x, float theta, float pose) {
         float s = sin(phase), c = cos(phase);
         return vec2(s * tail, -c * 5.0 * tail + s * d_tail) * amp;
     }
+    if (anim_body_style == 4) {
+        const float k = 6.2831853 * 0.55;
+        float amp = anim_body_wave * 0.018 * pose;
+        float phase = theta - x * k;
+        return vec2(sin(phase), -cos(phase) * k) * amp;
+    }
+    if (anim_body_style == 5) {
+        float k = 6.2831853 * max(anim_phase_spread, 1.0);
+        float amp = anim_body_wave * 0.056 * pose;
+        float phase = theta - x * k;
+        return vec2(sin(phase), -cos(phase) * k) * amp;
+    }
     return vec2(0.0);
 }
 
@@ -179,13 +192,19 @@ float gait_lift(float phase01, float duty) {
 
 void vertex() {
     genes = INSTANCE_CUSTOM;
+    float sag_bend = 0.0;
+    if (genes.x > 63.0) {
+        float sag_code = floor((genes.x + 0.5) / 64.0);
+        genes.x -= sag_code * 64.0;
+        sag_bend = ((sag_code - 1.0) / 15.0 - 1.0) * 0.45;
+    }
     bool toad_crawl = anim_body_style == 2 && genes.x > 2.0;
     if (toad_crawl) genes.x -= 4.0;
     int locomotion = toad_crawl ? 8 : anim_family;
     float turn_bend = 0.0;
     bool bends = anim_family == 4 || anim_body_style == 1 || anim_body_style == 4 || anim_body_style == 5
         || anim_body_style == 7 || anim_body_style == 8 || anim_body_style == 9 || anim_body_style == 10
-        || anim_body_style == 11 || anim_body_style == 12 || anim_body_style == 16;
+        || anim_body_style == 11 || anim_body_style == 12 || anim_body_style == 16 || anim_body_style == 17;
     if (bends && genes.x > 0.5) {
         float bend_code = floor(genes.x * 0.5 + 0.25);
         genes.x -= bend_code * 2.0;
@@ -207,7 +226,7 @@ void vertex() {
     // Always derive the pattern seed from the packed individual hue/identity in
     // INSTANCE_CUSTOM.x: INSTANCE_ID changes whenever frustum culling reorders slots,
     // which made markings crawl across every species that was not in the old subset.
-    seed = floor(fract(abs(INSTANCE_CUSTOM.x)) * 4096.0 + 0.5) * 1.17;
+    seed = floor(fract(abs(genes.x)) * 4096.0 + 0.5) * 1.17;
     motion_amount = anim_amplitude * mix(anim_idle_motion, 1.0, speed01);
     // Distance-clock walkers retain their last support pose when stopping. Reducing
     // the wave amplitude at zero speed would pull planted toes sideways at rest.
@@ -218,6 +237,7 @@ void vertex() {
     VERTEX.z *= 1.0 + (genes.z - 0.5) * 0.07 * body_mask;
 
     skin_position = VERTEX;
+    local_normal = NORMAL;
     physical_skin_position = VERTEX * vec3(length(MODEL_MATRIX[0].xyz),
         length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
     vec3 attach = VERTEX - CUSTOM0.rgb;
@@ -286,8 +306,10 @@ void vertex() {
     else if (locomotion == 4) {
         if (CUSTOM0.a > 0.5 && anim_role > 0.5 && anim_role < 1.5) {
             float lp = cycle + longitudinal * anim_phase_spread + (side > 0.0 ? 0.30 : 0.0);
+            float lift = gait_lift(lp, anim_duty_factor);
             off.x += gait_sweep(lp, anim_duty_factor) * stride * foot_weight;
-            off.y += gait_lift(lp, anim_duty_factor) * anim_limb_lift * reach * 0.50 * pose;
+            off.y += lift * anim_limb_lift * reach * 0.50 * pose;
+            off.z += side * lift * reach * 0.14 * pose;
             VERTEX = attach + off;
         }
     }
@@ -393,6 +415,8 @@ void vertex() {
             float flap = sin(theta);
             // Hindwings lag slightly, without the pair separating at their hinges.
             if (anim_body_style == 13 && region > 7.5) flap = sin(theta - 0.14);
+            // Duskflicker elytral wing-cases (region 6) spread and hold aloft while hindwings beat.
+            if (anim_body_style == 14 && region > 5.5 && region < 6.5) flap = -0.24 + 0.08 * sin(theta);
             off = rotate_x(off, side * flap * anim_limb_sweep * 1.15 * pose);
             NORMAL = rotate_x(NORMAL, side * flap * anim_limb_sweep * 1.15 * pose);
             VERTEX = attach + off;
@@ -452,8 +476,9 @@ void vertex() {
         VERTEX.z *= 1.0 + breath * 0.012 * trunk * resting;
         if (region > 7.5 && region < 8.5) {
             float pulse = sin(rest_time * 4.1 + seed);
-            VERTEX.y -= (0.5 + 0.5 * pulse) * 0.007 * resting;
-            VERTEX.z *= 1.0 + (0.5 + 0.5 * pulse) * 0.06 * resting;
+            VERTEX.y -= (0.5 + 0.5 * pulse) * 0.0024 * resting;
+            VERTEX.x += (0.5 + 0.5 * pulse) * 0.0030 * resting;
+            VERTEX.z *= 1.0 + (0.5 + 0.5 * pulse) * 0.08 * resting;
         }
     }
 
@@ -544,8 +569,18 @@ void vertex() {
             spine_z = (cos(a) - 1.0) / turn_bend;
         }
         float tangent = a - atan(slope);
-        vec3 cross_section = rotate_y(vec3(VERTEX.x - x, VERTEX.y, z), tangent);
-        VERTEX = vec3(spine_x, 0.0, spine_z + wave) + cross_section;
+        float sag_y = 0.0;
+        vec3 local_cs = vec3(VERTEX.x - x, VERTEX.y, z);
+        if (abs(sag_bend) > 0.0001) {
+            float ax = abs(x);
+            sag_y = sag_bend * (ax <= 0.5 ? 4.0 * x * x : 4.0 * ax - 1.0);
+            float sag_slope = sag_bend * (ax <= 0.5 ? 8.0 * x : 4.0 * sign(x));
+            float sag_pitch = atan(sag_slope);
+            local_cs = rotate_z(local_cs, sag_pitch);
+            NORMAL = rotate_z(NORMAL, sag_pitch);
+        }
+        vec3 cross_section = rotate_y(local_cs, tangent);
+        VERTEX = vec3(spine_x, sag_y, spine_z + wave) + cross_section;
         NORMAL = rotate_y(NORMAL, tangent);
     }
     if (anim_body_style == 3 || anim_body_style == 6) {
@@ -607,9 +642,9 @@ vec3 eye_catchlight(vec3 world_vertex, vec3 world_normal, vec3 camera_position) 
     vec3 view_dir = normalize(camera_position - world_vertex);
     vec3 r = reflect(-view_dir, world_normal);
     float sky = smoothstep(-0.08, 0.92, r.y);
-    float hotspot = pow(max(dot(r, normalize(vec3(-0.34, 0.80, 0.50))), 0.0), 220.0);
+    float hotspot = pow(max(dot(r, normalize(vec3(-0.34, 0.80, 0.50))), 0.0), 360.0);
     vec3 tint = mix(vec3(0.62, 0.76, 0.95), vec3(1.0, 0.94, 0.85), clamp(r.y * 1.4, 0.0, 1.0));
-    return tint * (sky * 0.16 + hotspot * 0.85);
+    return tint * (sky * 0.08 + hotspot * 0.45);
 }
 
 void fragment() {
@@ -668,19 +703,37 @@ void fragment() {
     float rough = mix(0.62, 0.42, carapace) + 0.18 * micro + 0.25 * dullPatch - 0.15 * wear * carapace;
     rough = mix(rough, 0.3, wet * 0.6);
     if (region > 2.5) rough += 0.1;          // bellies, legs and joints are duller
+    float beetle_ember = 0.0;
+    float kintsugi_vein = 0.0;
     if (anim_body_style == 6) {
-        // Matte charcoal elytra, worn high ribs and dull joint cuticle.
+        // Matte charcoal elytra, fluted stria grooves with smoldering copper-ember suture glint, and matte charcoal labrum.
         // Object-space detail preserves its scale across different UV regions.
         vec3 p = skin_position;
         float grain = mix(0.5, skin_noise(p * 170.0 + vec3(seed)), micro_lod);
         float dust = smoothstep(0.48, 0.74, skin_noise(p * 19.0 + vec3(seed * 0.31)));
-        col = mix(base, vec3(0.095, 0.085, 0.072), 0.72) * mix(0.84, 1.16, grain);
-        col = mix(col, vec3(0.13, 0.105, 0.072), dust * 0.18);
-        rough = mix(0.65, 0.79, grain) + dust * 0.05;
-        if (region > 2.5) { col *= 0.78; rough = mix(0.65, 0.82, grain); }
+        col = mix(base, vec3(0.065, 0.060, 0.055), 0.72) * mix(0.84, 1.16, grain);
+        col = mix(col, vec3(0.11, 0.090, 0.065), dust * 0.16);
+        float suture = (1.0 - smoothstep(0.008, 0.024, abs(p.z))) * step(p.x, 0.14) * step(0.20, p.y);
+        float pronotal_rim = smoothstep(0.09, 0.12, p.x) * (1.0 - smoothstep(0.13, 0.16, p.x)) * step(0.14, p.y);
+        float angle_el = atan(abs(p.z) / 0.207, max(0.001, (p.y - 0.171) / 0.161));
+        float stria_groove = pow(max(0.0, cos((angle_el - 0.2225) / 0.185 * 6.2831853)), 4.0)
+            * smoothstep(0.18, 0.26, p.y) * step(p.x, 0.18) * smoothstep(0.015, 0.035, abs(p.z));
+        beetle_ember = clamp(max(suture, max(pronotal_rim, stria_groove * 0.65)), 0.0, 1.0) * step(region, 1.5);
+        vec3 ember_irid = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 405.0 + p.x * 35.0);
+        ember_irid /= max(dot(ember_irid, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+        vec3 ember_col = mix(vec3(0.58, 0.20, 0.05), vec3(0.76, 0.30, 0.08) * clamp(ember_irid, vec3(0.7), vec3(1.5)), 0.55);
+        col = mix(col, ember_col, beetle_ember * 0.65);
+        rough = mix(0.65, 0.79, grain) + dust * 0.05 - beetle_ember * 0.36;
+        if (region > 6.5) {
+            col = vec3(0.022, 0.020, 0.018);
+            rough = 0.80;
+        } else if (region > 2.5) {
+            col *= 0.78;
+            rough = mix(0.65, 0.82, grain);
+        }
         if (eye) { col = vec3(0.008, 0.011, 0.010); rough = 0.16; }
         else {
-            float relief = grain * 0.00020;
+            float relief = grain * 0.00020 - stria_groove * 0.00018;
             vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
             vec3 rx = cross(dy, NORMAL), ry = cross(NORMAL, dx);
             float det = dot(dx, rx);
@@ -689,32 +742,51 @@ void fragment() {
         }
     }
     if (anim_body_style == 7) {
-        // Fine overlapping silvery scales: dielectric cuticle with subdued pigment.
-        vec3 p=skin_position;
-        float grain=mix(0.5,skin_noise(p*210.0+vec3(seed*.31)),micro_lod);
-        float tarnish=skin_noise(p*27.0+vec3(seed*.51));
-        float seams=smoothstep(.38,.49,abs(fract(p.x*27.0+p.z*.9)-.5));
-        col=mix(vec3(.29,.30,.29),base*.74,tarnish)*mix(.94,1.06,grain);
-        col*=1.0-.07*seams;
-        col=mix(col,vec3(.55,.58,.60),fres*.17);
-        rough=mix(.43,.61,grain)+seams*.06;
-        if(region>2.5){col*=.71;rough+=.12;}
-        if(eye){col=vec3(.012,.014,.012);rough=.17;}
+        // Moonstone-silver overlapping scales + opalescent 5 plume-cerci + tucked dark coxal leg roots.
+        vec3 p = skin_position;
+        float grain = mix(0.5, skin_noise(p * 210.0 + vec3(seed * 0.31)), micro_lod);
+        float tarnish = skin_noise(p * 27.0 + vec3(seed * 0.51));
+        float seams = smoothstep(0.38, 0.49, abs(fract(p.x * 27.0 + p.z * 0.9) - 0.5));
+        col = mix(vec3(0.56, 0.59, 0.64), base * 0.92, tarnish) * mix(0.95, 1.07, grain);
+        col *= 1.0 - 0.08 * seams;
+        col = mix(col, vec3(0.76, 0.80, 0.86), fres * 0.28);
+        rough = mix(0.36, 0.54, grain) + seams * 0.05;
+        if (region > 4.5 && anim_role > 2.5) {
+            vec3 plume_irid = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 315.0 + body_uv.x * 90.0);
+            plume_irid /= max(dot(plume_irid, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            col = mix(vec3(0.74, 0.78, 0.84), vec3(0.78, 0.82, 0.88) * clamp(plume_irid, vec3(0.7), vec3(1.5)), 0.60);
+            rough = 0.28;
+        } else if (region > 3.5 && anim_role < 2.5) {
+            col *= 0.74;
+            if (abs(p.z) < 0.095) col *= 0.48;
+            rough += 0.14;
+        } else if (region > 2.5) {
+            col *= 0.74;
+            rough += 0.12;
+        }
+        if (eye) { col = vec3(0.012, 0.014, 0.012); rough = 0.17; }
     }
     if (anim_body_style == 8) {
-        // Dry mineral mottling over continuous cuticle arches. Anatomical
-        // region1 is the shell; the ventral membrane and joints stay duller.
+        // Polished pale cream-and-jade serpentine marble with recessed dark-umber sutures and kintsugi-gold veins.
         vec3 p = skin_position;
         vec3 offset = vec3(seed * 0.19, seed * 0.37, seed * 0.61);
         float grain = mix(0.5, skin_noise(p * 185.0 + offset), micro_lod);
-        float patch = smoothstep(0.46, 0.68, skin_noise(p * 24.0 + offset));
-        vec3 shell = mix(base * 0.72, ornament_color * 0.80, patch * 0.44);
-        col = shell * mix(0.91, 1.09, grain);
-        rough = mix(0.57, 0.73, grain);
-        if (region > 2.5) { col = shell * 0.68; rough = mix(0.72, 0.86, grain); }
+        float warp = skin_noise(p * 14.0 + offset) * 0.35;
+        float swirl = smoothstep(0.36, 0.68, skin_noise(p * 22.0 + vec3(warp) + offset));
+        vec3 cream_marble = mix(base, vec3(0.70, 0.68, 0.58), 0.55);
+        vec3 jade_serp = mix(ornament_color, vec3(0.28, 0.48, 0.38), 0.55);
+        vec3 shell = mix(cream_marble, jade_serp, swirl * 0.75);
+        float suture = smoothstep(0.41, 0.49, abs(fract(body_uv.x * 12.0) - 0.5)) * step(region, 1.5);
+        shell = mix(shell, vec3(0.14, 0.11, 0.08), suture * 0.55);
+        kintsugi_vein = (1.0 - smoothstep(0.014, 0.042, abs(skin_noise(p * 26.0 + offset * 1.3) - 0.5))) * step(region, 1.5);
+        float sparkle = pow(grain, 6.0) * 0.12;
+        shell = mix(shell, vec3(0.84, 0.63, 0.22), kintsugi_vein * 0.90) + vec3(sparkle);
+        col = shell * mix(0.95, 1.05, grain);
+        rough = mix(0.22, 0.36, grain) - kintsugi_vein * 0.12;
+        if (region > 2.5) { col = mix(vec3(0.34, 0.32, 0.26), shell * 0.65, 0.4); rough = mix(0.66, 0.80, grain); }
         if (eye) col = vec3(0.007, 0.008, 0.009);
         else {
-            float relief = grain * 0.00014;
+            float relief = grain * 0.00010 - suture * 0.00018 - kintsugi_vein * 0.00008;
             vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
             vec3 rx = cross(dy, NORMAL), ry = cross(NORMAL, dx);
             float det = dot(dx, rx);
@@ -744,10 +816,24 @@ void fragment() {
         float stripe = (1.0 - smoothstep(0.007, 0.020, abs(p.z)))
             * smoothstep(0.25, 0.33, p.y) * smoothstep(0.58, 0.85, identity);
         col = mix(col, vec3(0.36, 0.30, 0.15), stripe * 0.45);
-        float ventral = 1.0 - smoothstep(0.065, 0.15, p.y);
-        if (region > 7.5) ventral = 1.0;
+        vec3 wn_local = finite_surface_normal(local_normal, vec3(0.0, 1.0, 0.0));
+        float v_role = anim_role;
+        float ventral = (v_role < 0.5 && wn_local.y < -0.25)
+            ? (1.0 - smoothstep(0.065, 0.15, p.y)) * smoothstep(0.25, 0.45, -wn_local.y)
+            : 0.0;
         col = mix(col, vec3(0.29, 0.25, 0.18) * mix(0.8, 1.12, mottling), ventral * 0.88);
         rough = mix(0.68, 0.87, pores) - patch * 0.045;
+        if (region > 7.5 && region < 8.5) {
+            // Translucent bronze-amber resonant vocal bell pouch
+            float ribs = 0.5 + 0.5 * sin(p.z * 95.0);
+            float fleck = smoothstep(0.58, 0.78, mottling);
+            col = mix(vec3(0.42, 0.22, 0.06), vec3(0.70, 0.46, 0.15), ribs * 0.55 + fleck * 0.45);
+            rough = 0.34;
+        } else if (region > 8.5) {
+            // Bronze-flecked tympanum disc behind the eye
+            col = mix(vec3(0.16, 0.11, 0.05), vec3(0.46, 0.30, 0.11), 0.35 + 0.50 * mottling);
+            rough = 0.42;
+        }
         eye = (region > 1.5 && region < 2.5) || (region > 4.5 && region < 6.5);
         if (eye) {
             col = region < 2.5 ? vec3(0.13, 0.09, 0.025) : vec3(0.008, 0.010, 0.005);
@@ -761,7 +847,7 @@ void fragment() {
         } else {
             // Screen derivatives turn attached object-space relief into a view-space
             // surface gradient, without UV seams or texture tangents on procedural tubes.
-            float relief = mottling * 0.00085 + pores * 0.00025;
+            float relief = mottling * 0.00105 + pores * 0.00030;
             vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
             vec3 rx = cross(dy, NORMAL), ry = cross(NORMAL, dx);
             float det = dot(dx, rx);
@@ -801,6 +887,12 @@ void fragment() {
             * smoothstep(-0.28, -0.20, p.x) * (1.0 - smoothstep(0.15, 0.23, p.x));
         col *= 1.0 - folds * 0.09;
         rough = mix(0.35, 0.54, grain) - smoothstep(.30,.43,p.x)*.035;
+        if (region > 7.5) {
+            // Scalloped translucent amber-vermilion dorsal tail-fin crest
+            float edge = smoothstep(0.05, 0.85, body_uv.x);
+            col = mix(vec3(0.08, 0.11, 0.09), vec3(0.88, 0.36, 0.12), edge) * (0.94 + 0.08 * grain);
+            rough = 0.26;
+        }
         eye = (region > 1.5 && region < 2.5) || (region > 4.5 && region < 6.5);
         if (eye) {
             col = region < 2.5 ? vec3(0.13, 0.09, 0.025) : vec3(0.015, 0.012, 0.010);
@@ -833,27 +925,34 @@ void fragment() {
         float relief = 0.00012 * grain + 0.00006 * pores;
         float mask = smoothstep(0.49, 0.64, coarse);
         if (anim_body_style == 3) {
-            // Bronze, bark, charcoal, pale straw, russet and moss; dorsal saddles and fine reticulation.
-            skin = vec3(0.21, 0.12, 0.054); marking = vec3(0.045, 0.028, 0.018);
-            if (choice == 1.0) skin = vec3(0.34, 0.25, 0.13);
-            else if (choice == 2.0) { skin = vec3(0.048, 0.046, 0.038); marking = vec3(0.21, 0.18, 0.10); }
-            else if (choice == 3.0) skin = vec3(0.52, 0.41, 0.23);
-            else if (choice == 4.0) skin = vec3(0.33, 0.080, 0.028);
-            else if (choice == 5.0) skin = vec3(0.16, 0.20, 0.085);
+            // Burnished hammered-copper chitin morphs, bronze turret/pincer accents, and pale banded tarsal tips.
+            skin = vec3(0.56, 0.26, 0.10); marking = vec3(0.24, 0.10, 0.04);
+            if (choice == 1.0) skin = vec3(0.66, 0.34, 0.13);
+            else if (choice == 2.0) { skin = vec3(0.46, 0.20, 0.08); marking = vec3(0.76, 0.44, 0.18); }
+            else if (choice == 3.0) skin = vec3(0.72, 0.40, 0.15);
+            else if (choice == 4.0) skin = vec3(0.52, 0.22, 0.09);
+            else if (choice == 5.0) skin = vec3(0.60, 0.31, 0.14);
             float saddle = 1.0 - smoothstep(0.04, 0.08, abs(p.z + (coarse - 0.5) * 0.08));
+            float hammer = skin_noise(p * 110.0 + offset);
             mask = variant == 0.0 ? saddle : variant == 1.0 ? mask
                 : variant == 2.0 ? smoothstep(0.56, 0.66, skin_noise(p * 65.0 + offset)) : saddle * mask;
-            col = mix(skin, marking, mask * mix(0.45, 0.9, contrast));
-            if (region > 3.5 && region < 4.5) {
-                float bands = smoothstep(0.78, 0.96, abs(sin(body_uv.x * 38.0 + seed)));
-                col = mix(skin * 0.82, marking, bands * 0.20);
-                rough = 0.58;
-            } else rough = mix(0.48, 0.64, grain);
+            col = mix(skin, marking, mask * mix(0.32, 0.72, contrast)) * (0.90 + 0.20 * hammer);
+            if (region > 4.5 && region < 6.5) {
+                col = vec3(0.76, 0.46, 0.18) * (0.92 + 0.16 * grain);
+                rough = 0.24;
+            } else if (region > 3.5 && region < 4.5) {
+                float leg_dist = clamp((length(p.xz) - 0.18) / 0.52, 0.0, 1.0);
+                float tarsal_band = smoothstep(0.60, 0.90, abs(sin(leg_dist * 28.0))) * smoothstep(0.42, 0.75, leg_dist);
+                col = mix(skin * 0.58, vec3(0.84, 0.78, 0.64), tarsal_band * 0.88);
+                rough = mix(0.42, 0.54, grain);
+            } else {
+                rough = mix(0.26, 0.40, hammer);
+            }
             float sutures = pow(abs(sin(p.x * 95.0)), 28.0) * (1.0 - smoothstep(-0.025, 0.07, p.x));
             col *= 1.0 - sutures * 0.05;
-            relief = grain * 0.000025 + pores * 0.00001 - sutures * 0.000045;
+            relief = hammer * 0.00012 + grain * 0.00003 - sutures * 0.000045;
         } else if (anim_body_style == 4) {
-            // Mantle granules and elongated flank folds, with natural leopard/banded/plain morphs.
+            // Mantle granules, elongated flank folds, pearlescent silver-dew mucus rim, and 3-lobed dew-crown calyces.
             skin = vec3(0.32, 0.34, 0.12); marking = vec3(0.045, 0.041, 0.023);
             if (choice == 1.0) skin = vec3(0.52, 0.36, 0.11);
             else if (choice == 2.0) skin = vec3(0.24, 0.25, 0.24);
@@ -864,24 +963,38 @@ void fragment() {
             float stripe = smoothstep(0.80, 0.95, abs(sin(p.z * 75.0 + coarse * 1.7)));
             mask = variant == 0.0 ? leopard : variant == 1.0 ? stripe : variant == 2.0 ? mask : leopard * 0.20;
             col = mix(skin, marking, mask * mix(0.28, 0.62, contrast));
-            float sole = 1.0 - smoothstep(0.025, 0.060, p.y);
-            col = mix(col, skin * 0.7 + vec3(0.08, 0.07, 0.045), sole);
+            float sole = 1.0 - smoothstep(0.020, 0.052, p.y);
+            vec3 dew_pearl = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 320.0 + p.x * 40.0);
+            dew_pearl /= max(dot(dew_pearl, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            vec3 mucus_rim = mix(vec3(0.58, 0.66, 0.60), vec3(0.68, 0.74, 0.72) * clamp(dew_pearl, vec3(0.75), vec3(1.35)), 0.55);
+            float rim_mask = sole * (region > 2.5 && region < 3.5 ? 1.0 : 0.45);
+            col = mix(col, mucus_rim, rim_mask * 0.78);
             float folds = pow(abs(sin(p.z * 230.0 + coarse * 4.0)), 10.0) * (region < 1.5 ? 1.0 : 0.3);
             col *= 0.92 + grain * 0.16 - folds * 0.075;
-            rough = mix(0.29, 0.43, grain);
+            rough = mix(0.28, 0.42, grain) - rim_mask * 0.12;
             relief = pow(grain, 3.0) * 0.000045 + pores * 0.000008 - folds * 0.00002;
+            if (anim_role > 2.5 && region > 7.5 && region < 8.5) {
+                col = vec3(0.56, 0.78, 0.62);
+                rough = 0.22;
+            } else if (anim_role > 2.5 && region > 8.5) {
+                col = vec3(0.76, 0.84, 0.82);
+                rough = 0.04;
+            }
         } else if (anim_body_style == 5) {
-            skin = mix(vec3(0.22, 0.055, 0.035), vec3(0.52, 0.23, 0.16), identity);
-            if (choice == 0.0) skin = vec3(0.35, 0.20, 0.12);
-            else if (choice == 4.0) skin = vec3(0.27, 0.14, 0.22);
-            else if (choice == 5.0) skin = vec3(0.55, 0.36, 0.25);
+            skin = mix(vec3(0.24, 0.065, 0.040), vec3(0.54, 0.25, 0.17), identity);
+            if (choice == 0.0) skin = vec3(0.36, 0.21, 0.13);
+            else if (choice == 4.0) skin = vec3(0.28, 0.15, 0.23);
+            else if (choice == 5.0) skin = vec3(0.56, 0.37, 0.26);
             float annulus = pow(0.5 + 0.5 * cos((0.51 - p.x) / 1.02 * 6.2831853 * 60.0), 6.0);
             float dorsal = smoothstep(0.035, 0.070, p.y);
             col = skin * mix(1.08, 0.80, dorsal) * (0.97 + 0.06 * grain - annulus * 0.065);
+            vec3 oil_irid = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 335.0 + annulus * 55.0 + p.x * 28.0);
+            oil_irid /= max(dot(oil_irid, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            col = mix(col, col * clamp(oil_irid, vec3(0.70), vec3(1.55)), dorsal * 0.38);
             float axial = 1.0 - body_uv.x;
             float collar = smoothstep(0.18, 0.22, axial) * (1.0 - smoothstep(0.32, 0.36, axial));
-            col = mix(col, mix(skin * 1.16, vec3(0.48, 0.32, 0.21), 0.25), collar);
-            rough = mix(0.28, 0.40, grain);
+            col = mix(col, mix(skin * 1.12, vec3(0.74, 0.45, 0.35), 0.72), collar);
+            rough = mix(0.22, 0.34, grain);
             relief = grain * 0.000025 - annulus * 0.00004 * (1.0 - collar);
         } else if (anim_family == 4) {
             skin = vec3(0.17, 0.055, 0.020); marking = vec3(0.56, 0.19, 0.035);
@@ -896,67 +1009,115 @@ void fragment() {
             col = mix(skin, marking, mask * mix(0.55, 1.0, contrast));
             if (region > 3.5 && region < 4.5) col = marking * 0.72;
             rough = mix(0.42, 0.62, grain);
-        } else if (anim_body_style == 10 || anim_body_style == 16) {
-            skin = vec3(0.29, 0.32, 0.12); marking = vec3(0.10, 0.12, 0.037);
-            if (choice == 1.0) { skin = vec3(0.46, 0.27, 0.074); marking = vec3(0.17, 0.068, 0.015); }
-            else if (choice == 2.0) { skin = vec3(0.11, 0.18, 0.20); marking = vec3(0.035, 0.065, 0.067); }
-            else if (choice == 3.0) { skin = vec3(0.40, 0.39, 0.26); marking = vec3(0.12, 0.12, 0.080); }
-            else if (choice == 4.0) { skin = vec3(0.32, 0.095, 0.040); marking = vec3(0.085, 0.039, 0.022); }
-            else if (choice == 5.0) { skin = vec3(0.10, 0.090, 0.060); marking = vec3(0.33, 0.28, 0.12); }
+        } else if (anim_body_style == 10) {
+            // Siltshield (triops): mottled river-bronze + iridescent silt-opal shield, crimson gill-legs, crystal-amber dorsal ocellus.
+            skin = vec3(0.38, 0.26, 0.12); marking = vec3(0.16, 0.12, 0.07);
+            if (choice == 1.0) { skin = vec3(0.44, 0.30, 0.14); marking = vec3(0.19, 0.14, 0.08); }
+            else if (choice == 2.0) { skin = vec3(0.34, 0.25, 0.13); marking = vec3(0.14, 0.11, 0.06); }
+            else if (choice == 3.0) { skin = vec3(0.42, 0.31, 0.16); marking = vec3(0.18, 0.13, 0.08); }
+            else if (choice == 4.0) { skin = vec3(0.36, 0.24, 0.11); marking = vec3(0.15, 0.10, 0.05); }
+            else if (choice == 5.0) { skin = vec3(0.40, 0.28, 0.15); marking = vec3(0.17, 0.12, 0.07); }
+            float line = 1.0 - smoothstep(0.006, 0.018, abs(p.z + (coarse - 0.5) * 0.008));
+            float flecks = smoothstep(0.54, 0.65, skin_noise(p * 75.0 + offset));
+            mask = variant == 0.0 ? mask : variant == 1.0 ? flecks : variant == 2.0 ? max(line, mask * 0.45) : mask * 0.35;
+            col = mix(skin, marking, mask * mix(0.45, 0.85, contrast));
+            if (region > 7.5 && region < 8.5) {
+                col = vec3(0.88, 0.56, 0.14);
+                rough = 0.04;
+            } else if (region > 4.5 && region < 5.5) {
+                float growth = pow(abs(sin(length((p.xz - vec2(0.135, 0.0)) / vec2(0.34, 0.28)) * 100.0 + coarse)), 12.0);
+                vec3 opal = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 340.0 + p.x * 55.0);
+                opal /= max(dot(opal, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+                col = mix(col, col * clamp(opal, vec3(0.75), vec3(1.45)), 0.38) * (1.0 - growth * 0.08);
+                rough = mix(0.22, 0.36, grain);
+                relief -= growth * 0.0001;
+            } else if (region > 3.5 && region < 4.5 && anim_role < 2.5) {
+                col = vec3(0.70, 0.14, 0.12) * (0.86 + grain * 0.24);
+                rough = 0.32;
+            } else {
+                rough = mix(0.34, 0.52, grain);
+            }
+        } else if (anim_body_style == 16) {
+            // Reedjaw (aquatic_larva): olive-sedge camouflage, leaf-ribbed wing pads, pink-tipped gills, folded jaw mask & amber hooks.
+            skin = vec3(0.24, 0.29, 0.12); marking = vec3(0.09, 0.11, 0.04);
+            if (choice == 1.0) { skin = vec3(0.32, 0.26, 0.11); marking = vec3(0.12, 0.09, 0.03); }
+            else if (choice == 2.0) { skin = vec3(0.16, 0.22, 0.16); marking = vec3(0.05, 0.08, 0.06); }
+            else if (choice == 3.0) { skin = vec3(0.34, 0.33, 0.21); marking = vec3(0.11, 0.11, 0.07); }
+            else if (choice == 4.0) { skin = vec3(0.26, 0.16, 0.08); marking = vec3(0.08, 0.05, 0.025); }
+            else if (choice == 5.0) { skin = vec3(0.14, 0.16, 0.09); marking = vec3(0.30, 0.27, 0.12); }
             float line = 1.0 - smoothstep(0.006, 0.018, abs(p.z + (coarse - 0.5) * 0.008));
             float flecks = smoothstep(0.57, 0.66, skin_noise(p * 80.0 + offset));
             mask = variant == 0.0 ? mask : variant == 1.0 ? flecks : variant == 2.0 ? max(line, mask * 0.4) : mask * 0.25;
             col = mix(skin, marking, mask * mix(0.55, 0.95, contrast));
-            if (anim_body_style == 10 && region > 4.5) {
-                float growth = pow(abs(sin(length((p.xz - vec2(0.135, 0.0)) / vec2(0.34, 0.28)) * 100.0 + coarse)), 12.0);
-                col *= 1.0 - growth * 0.08;
-                relief -= growth * 0.0001;
-            }
-            if (region > 3.5 && region < 4.5) col = mix(skin, vec3(0.47, 0.38, 0.21), 0.5) * (0.8 + grain * 0.2);
             rough = mix(0.35, 0.55, grain);
+            if (region > 4.5 && region < 5.5 && anim_role < 0.5) {
+                float leaf_vein = pow(abs(sin(p.x * 110.0 + abs(p.z) * 160.0)), 10.0);
+                col = mix(vec3(0.26, 0.34, 0.14), vec3(0.46, 0.42, 0.18), leaf_vein * 0.65);
+                relief += leaf_vein * 0.00012;
+            } else if (region > 4.5 && region < 5.5 && anim_role > 1.5) {
+                float tip_pink = smoothstep(0.45, 0.92, body_uv.x);
+                col = mix(skin * 1.15, vec3(0.78, 0.42, 0.46), tip_pink * 0.80);
+            } else if (region > 6.5 && region < 7.5) {
+                col = vec3(0.24, 0.26, 0.14) * (0.9 + grain * 0.2);
+                rough = 0.45;
+            } else if (region > 7.5 && region < 8.5) {
+                col = vec3(0.72, 0.38, 0.08);
+                rough = 0.16;
+            } else if (region > 3.5 && region < 4.5) {
+                col = mix(skin, vec3(0.45, 0.37, 0.20), 0.5) * (0.8 + grain * 0.2);
+            }
         } else if (anim_body_style == 12) {
-            skin = mix(vec3(0.075, 0.057, 0.035), vec3(0.12, 0.096, 0.060), identity);
-            col = skin * (0.9 + grain * 0.18);
-            rough = mix(0.28, 0.43, grain);
-            if (region > 4.5 && region < 5.5) {
-                vec3 shell = vec3(0.40, 0.23, 0.063), band = vec3(0.075, 0.032, 0.012);
-                if (choice == 1.0) shell = vec3(0.62, 0.48, 0.24);
-                else if (choice == 2.0) { shell = vec3(0.34, 0.21, 0.075); band = vec3(0.16, 0.082, 0.021); }
-                else if (choice == 3.0) shell = vec3(0.32, 0.082, 0.032);
-                else if (choice == 4.0) { shell = vec3(0.16, 0.13, 0.098); band = vec3(0.45, 0.36, 0.17); }
-                else if (choice == 5.0) { shell = vec3(0.49, 0.43, 0.34); band = vec3(0.21, 0.16, 0.12); }
+            // Glasscoil: pale celadon ruffled foot, golden-tipped optic tentacles, and clear amber spiral shell.
+            skin = mix(vec3(0.42, 0.56, 0.46), vec3(0.56, 0.68, 0.54), identity);
+            col = skin * (0.94 + grain * 0.14);
+            if (region > 2.5 && region < 3.5) {
+                col = mix(col, vec3(0.68, 0.78, 0.66), 0.65);
+            }
+            if (anim_role > 2.5 && anim_role < 3.5 && (region > 7.5 || p.y > 0.185)) {
+                col = vec3(0.88, 0.70, 0.22);
+            }
+            rough = mix(0.26, 0.40, grain);
+            if ((region > 4.5 && region < 5.5) || (region > 6.5 && region < 7.5)) {
+                vec3 shell = vec3(0.64, 0.40, 0.12), band = vec3(0.28, 0.14, 0.04);
+                if (choice == 1.0) shell = vec3(0.72, 0.54, 0.24);
+                else if (choice == 2.0) { shell = vec3(0.58, 0.36, 0.12); band = vec3(0.30, 0.16, 0.05); }
+                else if (choice == 3.0) shell = vec3(0.68, 0.42, 0.14);
+                else if (choice == 4.0) { shell = vec3(0.54, 0.40, 0.22); band = vec3(0.78, 0.62, 0.28); }
+                else if (choice == 5.0) { shell = vec3(0.70, 0.60, 0.42); band = vec3(0.40, 0.28, 0.15); }
                 float bands = smoothstep(0.60, 0.84, abs(sin(body_uv.y * 6.2831853 * 3.0 + coarse * 0.4)));
                 float growth = pow(abs(sin(body_uv.x * 740.0 + coarse)), 16.0);
                 mask = variant == 0.0 ? bands : variant == 1.0 ? mask : variant == 2.0 ? max(bands, mask * 0.5) : mask * 0.25;
-                col = mix(shell, band, mask * mix(0.18, 0.40, contrast)) * (0.93 + grain * 0.14 - growth * 0.10);
-                rough = mix(0.22, 0.32, grain);
-                relief = grain * 0.00012 - growth * 0.00012;
+                col = mix(shell, band, mask * mix(0.15, 0.32, contrast)) * (0.95 + grain * 0.10 - growth * 0.08);
+                rough = mix(0.14, 0.24, grain);
+                relief = grain * 0.00010 - growth * 0.00010;
             }
         } else if (anim_body_style == 13) {
-            skin = vec3(0.26, 0.19, 0.10); marking = vec3(0.64, 0.49, 0.23);
-            if (choice == 1.0) { skin = vec3(0.42, 0.43, 0.35); marking = vec3(0.070, 0.079, 0.050); }
-            else if (choice == 2.0) { skin = vec3(0.30, 0.058, 0.032); marking = vec3(0.62, 0.29, 0.074); }
-            else if (choice == 3.0) { skin = vec3(0.050, 0.067, 0.079); marking = vec3(0.28, 0.42, 0.45); }
-            else if (choice == 4.0) { skin = vec3(0.28, 0.21, 0.31); marking = vec3(0.59, 0.47, 0.51); }
-            else if (choice == 5.0) { skin = vec3(0.47, 0.40, 0.22); marking = vec3(0.11, 0.083, 0.042); }
-            col = skin * (0.91 + grain * 0.20);
-            rough = mix(0.76, 0.91, grain);
+            // Moonveil: powdery celadon-ivory, moonlit pearl, and pale lavender-ash morphs with crescent window-ocelli.
+            skin = vec3(0.54, 0.60, 0.55); marking = vec3(0.22, 0.18, 0.30);
+            if (choice == 1.0) { skin = vec3(0.60, 0.62, 0.64); marking = vec3(0.24, 0.22, 0.34); }
+            else if (choice == 2.0) { skin = vec3(0.56, 0.52, 0.62); marking = vec3(0.20, 0.16, 0.28); }
+            else if (choice == 3.0) { skin = vec3(0.50, 0.62, 0.58); marking = vec3(0.20, 0.24, 0.32); }
+            else if (choice == 4.0) { skin = vec3(0.58, 0.56, 0.64); marking = vec3(0.24, 0.18, 0.30); }
+            else if (choice == 5.0) { skin = vec3(0.62, 0.60, 0.54); marking = vec3(0.24, 0.22, 0.28); }
+            col = skin * (0.93 + grain * 0.14);
+            rough = mix(0.74, 0.88, grain);
             if (region > 4.5 && (region < 5.5 || region > 7.5)) {
                 float bands = smoothstep(0.54, 0.78, abs(sin(p.x * 28.0 + abs(p.z) * 17.0 + coarse * 2.0 + seed)));
-                float fringe = smoothstep(0.85, 0.99, body_uv.x);
-                vec2 spot = (vec2(p.x, abs(p.z)) - vec2(region < 5.5 ? 0.19 : -0.20, region < 5.5 ? 0.42 : 0.31)) / vec2(0.054, 0.065);
+                float fringe = smoothstep(0.86, 0.99, body_uv.x);
+                vec2 spot = (vec2(p.x, abs(p.z)) - vec2(region < 5.5 ? 0.045 : -0.19, region < 5.5 ? 0.39 : 0.30))
+                    / vec2(region < 5.5 ? 0.058 : 0.050, region < 5.5 ? 0.068 : 0.058);
                 float eye_radius = length(spot);
-                float ocellus = (1.0 - smoothstep(0.85, 1.15, eye_radius));
-                mask = variant == 0.0 ? bands : variant == 1.0 ? mask : variant == 2.0 ? max(bands * 0.45, ocellus) : bands * 0.3;
-                col = mix(skin, marking, mask * mix(0.6, 1.0, contrast));
-                if (variant == 2.0) {
-                    col = mix(col, marking * 1.2, ocellus);
-                    col = mix(col, vec3(0.020, 0.016, 0.013), 1.0 - smoothstep(0.43, 0.68, eye_radius));
-                }
+                float inner_cut = length(spot - vec2(-0.34, 0.0));
+                float crescent = (1.0 - smoothstep(0.85, 1.12, eye_radius)) * smoothstep(0.52, 0.76, inner_cut);
+                float ring = clamp((1.0 - smoothstep(0.85, 1.24, eye_radius)) - crescent * 0.9, 0.0, 1.0);
+                mask = variant == 0.0 ? bands * 0.55 : variant == 1.0 ? mask * 0.45 : variant == 2.0 ? max(bands * 0.35, ring) : bands * 0.28;
+                col = mix(skin, marking, mask * mix(0.45, 0.85, contrast));
+                col = mix(col, vec3(0.18, 0.13, 0.26), ring * 0.85);
+                col = mix(col, vec3(0.86, 0.88, 0.90), crescent * 0.85);
                 // Radiating veins and overlapping scales are attached to the wing membrane.
                 float veins = pow(abs(sin(body_uv.y * 6.2831853 * 12.0)), 30.0) * smoothstep(0.08, 0.23, body_uv.x);
                 float scalelets = pow(abs(sin(p.x * 780.0 + floor(abs(p.z) * 650.0) * 0.9)), 8.0);
-                col *= 0.95 + grain * 0.10 - veins * 0.20 - fringe * 0.19 - scalelets * 0.045;
+                col *= 0.97 + grain * 0.07 - veins * 0.14 - fringe * 0.10 - scalelets * 0.035;
                 relief = grain * 0.00004 + veins * 0.00018 + scalelets * 0.00002;
             }
         }
@@ -993,6 +1154,176 @@ void fragment() {
     BACKLIGHT = col * vec3(1.0, 0.46, 0.22) * translucency
         * mix(0.55, 1.9, thin_tissue) * (1.0 - 0.45 * night_factor);
 
+    // Species-specific photorealistic + mildly whimsical material finishes
+    bool glintfin_fin = false;
+    float prism_a34 = 0.0;
+    if (anim_body_style == 11) {
+        // Glintfin (minnow): olive-bronze dorsum, liquid-silver guanine flanks, 7 mirror-prism lateral scales,
+        // pearly belly, and translucent rayed ribbon-pennant fins.
+        vec3 p = skin_position;
+        float grain = mix(0.5, skin_noise(p * 180.0 + vec3(seed)), micro_lod);
+        bool fin = anim_role > 1.5 && anim_role < 2.5 && region > 4.5 && region < 5.5;
+        glintfin_fin = fin;
+        bool fish_iris = anim_role < 0.5 && region > 4.5 && region < 5.5;
+        bool fish_pupil = anim_role < 0.5 && region > 5.5 && region < 6.5;
+        bool fish_cornea = anim_role < 0.5 && region > 1.5 && region < 2.5;
+        if (fish_iris) {
+            float radial = 0.85 + 0.15 * sin(atan(p.y - 0.162, p.x - 0.325) * 32.0);
+            ALBEDO = vec3(0.76, 0.68, 0.44) * radial;
+            METALLIC = 0.65;
+            ROUGHNESS = 0.22;
+            SPECULAR = 0.65;
+            CLEARCOAT = 0.85;
+            CLEARCOAT_ROUGHNESS = 0.04;
+        } else if (fish_pupil || fish_cornea) {
+            eye = true;
+            ALBEDO = fish_pupil ? vec3(0.004, 0.005, 0.007) : vec3(0.015, 0.018, 0.020);
+            ROUGHNESS = 0.04;
+            SPECULAR = 0.70;
+            CLEARCOAT = 1.0;
+            CLEARCOAT_ROUGHNESS = 0.02;
+            vec3 fish_world_n = finite_surface_normal((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz, vec3(0.0, 1.0, 0.0));
+            EMISSION += eye_catchlight(world_vertex, fish_world_n, CAMERA_POSITION_WORLD) * 0.65 * (1.0 - 0.55 * night_factor);
+        } else if (fin) {
+            float rays = pow(abs(sin(body_uv.y * 6.2831853 * 11.0)), 14.0);
+            float margin = smoothstep(0.48, 1.0, body_uv.x);
+            vec3 pennant_irid = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 300.0 + body_uv.x * 160.0);
+            pennant_irid /= max(dot(pennant_irid, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            vec3 fin_col = mix(vec3(0.62, 0.68, 0.72), vec3(0.88, 0.76, 0.66) * clamp(pennant_irid, vec3(0.75), vec3(1.4)), margin * 0.68);
+            ALBEDO = fin_col * (0.92 - rays * 0.14);
+            ROUGHNESS = 0.20;
+            SPECULAR = 0.62;
+            CLEARCOAT = 0.45;
+            CLEARCOAT_ROUGHNESS = 0.10;
+            BACKLIGHT = ALBEDO * vec3(0.95, 0.72, 0.48) * 1.45;
+        } else {
+            float dorsal = smoothstep(0.115, 0.205, p.y);
+            float belly = 1.0 - smoothstep(0.055, 0.115, p.y);
+            vec3 dorsum = mix(vec3(0.16, 0.19, 0.12), vec3(0.24, 0.22, 0.14), grain);
+            vec3 flank = vec3(0.66, 0.72, 0.77);
+            vec3 ventral_col = vec3(0.84, 0.85, 0.82);
+            vec3 fish_col = mix(flank, dorsum, dorsal);
+            fish_col = mix(fish_col, ventral_col, belly * 0.85);
+            float lat_band = (1.0 - smoothstep(0.008, 0.026, abs(p.y - 0.142)));
+            vec3 irid = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 330.0 + genes.y * 45.0);
+            irid /= max(dot(irid, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            fish_col = mix(fish_col, fish_col * clamp(irid, vec3(0.7), vec3(1.45)), lat_band * 0.55);
+            // 7 discrete mirror-prism lateral scale platelets flashing kingfisher-cyan to rose-gold
+            float scale_idx = (p.x + 0.255) / 0.070;
+            float cell_f = fract(scale_idx) - 0.5;
+            float dy = (p.y - 0.142) / 0.022;
+            float prism_scale = (1.0 - smoothstep(0.26, 0.42, length(vec2(cell_f, dy))))
+                * step(-0.255, p.x) * step(p.x, 0.235) * smoothstep(0.014, 0.028, abs(p.z));
+            vec3 prism_irid = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 285.0 + floor(clamp(scale_idx, 0.0, 6.0)) * 34.0 + p.x * 50.0);
+            prism_irid /= max(dot(prism_irid, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            vec3 prism_col = clamp(prism_irid * vec3(0.82, 0.92, 1.05), vec3(0.18), vec3(1.0));
+            ALBEDO = mix(fish_col * mix(0.95, 1.05, grain), prism_col, prism_scale * 0.85);
+            METALLIC = mix(mix(0.35, 0.12, dorsal), 0.92, prism_scale);
+            ROUGHNESS = mix(mix(0.16, 0.28, grain), 0.06, prism_scale);
+            SPECULAR = mix(0.60, 0.95, prism_scale);
+            CLEARCOAT = mix(0.55, 1.0, prism_scale);
+            CLEARCOAT_ROUGHNESS = mix(0.10, 0.03, prism_scale);
+        }
+    } else if (anim_body_style == 9 && !eye) {
+        // Emberglass swimmer (shrimp): pale crystalline amber-glass cuticle (opaque-safe Snell glass optics)
+        vec3 p = skin_position;
+        float grain = mix(0.5, skin_noise(p * 160.0 + vec3(seed)), micro_lod);
+        vec3 glass_col = mix(vec3(0.76, 0.70, 0.60), vec3(0.86, 0.80, 0.72), fres);
+        if (anim_role > 0.5) glass_col = mix(glass_col, vec3(0.88, 0.78, 0.66), 0.55);
+        ALBEDO = glass_col * mix(0.95, 1.05, grain);
+        ROUGHNESS = 0.08;
+        SPECULAR = 0.86;
+        CLEARCOAT = 0.95;
+        CLEARCOAT_ROUGHNESS = 0.04;
+        RIM = 0.38;
+        RIM_TINT = 0.85;
+    } else if (anim_body_style == 15 && !eye) {
+        // Prismhopper (springtail): micro-scaled collembolan cuticle with amplified A3-A4 rainbow iridescence
+        vec3 p = skin_position;
+        float grain = mix(0.5, skin_noise(p * 220.0 + vec3(seed)), micro_lod);
+        float band = smoothstep(0.35, 0.65, sin(p.x * 26.0 + seed));
+        prism_a34 = smoothstep(-0.36, -0.30, p.x) * (1.0 - smoothstep(-0.20, -0.14, p.x));
+        float graz = pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 1.4);
+        vec3 pearl = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 310.0 + p.x * 55.0 + prism_a34 * ((p.x + 0.35) * 850.0 + abs(p.z) * 420.0));
+        pearl /= max(dot(pearl, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+        vec3 body_col = mix(base * 0.85, ornament_color * 0.92, band * 0.45);
+        float irid_mix = mix(0.55, 0.88, prism_a34 * (0.45 + 0.55 * graz));
+        ALBEDO = mix(body_col, body_col * clamp(pearl, vec3(0.55), vec3(1.85)), irid_mix) * mix(0.92, 1.08, grain);
+        METALLIC = mix(0.04, 0.34, prism_a34 * (0.4 + 0.6 * graz));
+        ROUGHNESS = mix(mix(0.30, 0.44, grain), 0.16, prism_a34);
+        SPECULAR = mix(0.52, 0.78, prism_a34);
+        CLEARCOAT = mix(0.38, 0.80, prism_a34);
+        CLEARCOAT_ROUGHNESS = mix(0.16, 0.06, prism_a34);
+    } else if (anim_body_style == 14 && !eye) {
+        vec3 p = skin_position;
+        float grain = mix(0.5, skin_noise(p * 170.0 + vec3(seed)), micro_lod);
+        if (anim_role > 1.5 && anim_role < 2.5 && region > 5.5 && region < 6.5) {
+            // Duskflicker translucent bronze-amber elytral wing-cases
+            float edge = smoothstep(0.65, 0.98, body_uv.x);
+            ALBEDO = mix(vec3(0.36, 0.21, 0.08), vec3(0.52, 0.33, 0.12), edge) * (0.94 + 0.12 * grain);
+            ROUGHNESS = 0.22;
+            SPECULAR = 0.65;
+            CLEARCOAT = 0.65;
+            CLEARCOAT_ROUGHNESS = 0.08;
+            SSS_STRENGTH = 0.30;
+            SSS_TRANSMITTANCE_COLOR = vec4(0.85, 0.50, 0.18, 1.0);
+            BACKLIGHT = ALBEDO * vec3(0.95, 0.58, 0.22) * 0.95;
+        } else if (anim_role > 1.5 && anim_role < 2.5 && region > 4.5 && region < 5.5) {
+            // Duskflicker: gossamer translucent iridescent hindwing membrane with delicate venation
+            float veins = pow(abs(sin(body_uv.y * 6.2831853 * 7.0)), 22.0) * smoothstep(0.05, 0.25, body_uv.x);
+            float rim_edge = smoothstep(0.75, 0.98, body_uv.x);
+            vec3 soap = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 290.0 + body_uv.x * 130.0);
+            soap /= max(dot(soap, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            vec3 wing_col = mix(vec3(0.46, 0.43, 0.38), vec3(0.18, 0.15, 0.12), veins * 0.70 + rim_edge * 0.30);
+            ALBEDO = mix(wing_col, wing_col * clamp(soap, vec3(0.65), vec3(1.65)), 0.65);
+            ROUGHNESS = 0.20;
+            SPECULAR = 0.68;
+            CLEARCOAT = 0.50;
+            CLEARCOAT_ROUGHNESS = 0.10;
+            BACKLIGHT = ALBEDO * vec3(1.0, 0.85, 0.65) * 1.55;
+        } else if (region < 8.5) {
+            // Dark bronze pronotal shield with warm amber edge and dark charcoal needle body
+            float pronotum = smoothstep(0.04, 0.08, p.x);
+            float p_rim = pronotum * smoothstep(0.040, 0.058, abs(p.z));
+            vec3 body_col = mix(vec3(0.09, 0.08, 0.075), vec3(0.22, 0.13, 0.08), pronotum);
+            body_col = mix(body_col, vec3(0.62, 0.38, 0.14), p_rim * 0.80);
+            ALBEDO = body_col * (0.94 + 0.12 * grain);
+            ROUGHNESS = mix(0.32, 0.48, grain);
+            CLEARCOAT = 0.30;
+        }
+    } else if (anim_body_style == 17 && !eye) {
+        // Rustcoil (millipede): burnished copper & oxidized-verdigris keeled paranota rims
+        vec3 p = skin_position;
+        float grain = mix(0.5, skin_noise(p * 190.0 + vec3(seed)), micro_lod);
+        float groove = smoothstep(0.26, 0.48, abs(body_uv.x - 0.5)) * (1.0 - smoothstep(0.092, 0.118, p.y));
+        float keel_rim = smoothstep(0.054, 0.074, abs(p.z)) * smoothstep(0.076, 0.105, p.y);
+        vec3 dark_umber = vec3(0.095, 0.055, 0.032);
+        vec3 copper = vec3(0.46, 0.18, 0.055);
+        vec3 polished_copper = vec3(0.72, 0.30, 0.085);
+        vec3 verdigris = vec3(0.14, 0.42, 0.31);
+        float band = smoothstep(0.35, 0.75, 0.5 + 0.5 * cos(p.x * 72.0));
+        vec3 mili_col = mix(dark_umber, copper, band * mix(0.55, 0.95, contrast));
+        mili_col = mix(mili_col, verdigris, groove * 0.78);
+        mili_col = mix(mili_col, polished_copper, keel_rim * 0.85);
+        if (region > 2.5 && region < 3.5) mili_col = vec3(0.14, 0.16, 0.12);
+        if (region > 3.5) {
+            float tip_w = clamp((anim_role - 1.0) * 4.0, 0.0, 1.0);
+            mili_col = mix(vec3(0.22, 0.11, 0.05), vec3(0.64, 0.28, 0.09), tip_w);
+        }
+        ALBEDO = hue_rotate(mili_col, genes.x * 0.18) * mix(0.92, 1.08, grain);
+        METALLIC = region > 2.5 ? 0.10 : mix(0.14, 0.48, keel_rim);
+        ROUGHNESS = region > 2.5 ? 0.54 : mix(mix(0.36, 0.48, grain), 0.20, keel_rim);
+        SPECULAR = mix(0.48, 0.75, keel_rim);
+        CLEARCOAT = region > 2.5 ? 0.08 : mix(0.28, 0.65, keel_rim);
+        CLEARCOAT_ROUGHNESS = mix(0.22, 0.08, keel_rim);
+    }
+
+    // Subtle grounding AO on terrestrial ground-hugging species
+    if (!eye && (anim_body_style == 1 || anim_body_style == 2 || anim_body_style == 4 || anim_body_style == 5
+        || anim_body_style == 6 || anim_body_style == 7 || anim_body_style == 8 || anim_body_style == 17)) {
+        ALBEDO *= mix(0.76, 1.0, smoothstep(0.0, 0.055, skin_position.y));
+    }
+
     if (surface_family == 1 && region > 0.5 && region < 1.5 && anim_role < 0.5) {
         // Silverfish/isopod region 1 includes dorsal cuticle AND head. Their
         // plate UV.x is a constant body station, so it is not a root-tip mask.
@@ -1000,11 +1331,25 @@ void fragment() {
         float ridge_phase = skin_position.z * 220.0 + sin(skin_position.x * 52.0) * 0.4;
         float resolved = 1.0 - smoothstep(0.35, 1.2, fwidth(ridge_phase));
         float ridge = (0.5 + 0.5 * sin(ridge_phase)) * resolved;
-        ALBEDO = col * mix(0.96, 1.02, grain);
-        ROUGHNESS = clamp(mix(0.33, 0.48, grain) + ridge * 0.025, 0.33, 0.51);
-        SPECULAR = 0.42;
-        CLEARCOAT = 0.18 * (1.0 - dullPatch * 0.5);
-        CLEARCOAT_ROUGHNESS = 0.26;
+        if (anim_body_style == 7) {
+            vec3 moonstone = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 305.0 + skin_position.x * 80.0 + skin_position.z * 60.0);
+            moonstone /= max(dot(moonstone, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            ALBEDO = mix(ALBEDO, ALBEDO * clamp(moonstone, vec3(0.72), vec3(1.48)), 0.45) * mix(0.96, 1.03, grain);
+            METALLIC = 0.18;
+            ROUGHNESS = clamp(mix(0.28, 0.42, grain) + ridge * 0.02, 0.28, 0.45);
+            SPECULAR = 0.56;
+            CLEARCOAT = 0.42;
+            CLEARCOAT_ROUGHNESS = 0.14;
+            RIM = 0.20;
+            RIM_TINT = 0.90;
+        } else {
+            ALBEDO = ALBEDO * mix(0.97, 1.02, grain);
+            ROUGHNESS = clamp(mix(0.20, 0.34, grain) - kintsugi_vein * 0.10 + ridge * 0.02, 0.12, 0.38);
+            METALLIC = max(0.06, kintsugi_vein * 0.78);
+            SPECULAR = 0.55;
+            CLEARCOAT = 0.45 * (1.0 - dullPatch * 0.35);
+            CLEARCOAT_ROUGHNESS = 0.14;
+        }
         // Directional micro-relief produces restrained broken highlights,
         // including on the head, without requiring missing mesh tangents.
         float relief = grain * 0.000025 + ridge * 0.000035;
@@ -1023,23 +1368,32 @@ void fragment() {
             // tubes use UV.x=i for their two endpoint rings (root=0, tip=1).
             float tip = smoothstep(0.0, 1.0, clamp(body_uv.x, 0.0, 1.0));
             float neutral = dot(col, vec3(0.2126, 0.7152, 0.0722));
-            ALBEDO = mix(col, vec3(neutral), tip * 0.15) * mix(0.65, 1.15, tip);
+            ALBEDO = mix(col, vec3(neutral), tip * 0.12) * mix(0.88, 1.10, tip);
+            float farina = pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 2.2);
+            ALBEDO = mix(ALBEDO, min(ALBEDO * 1.18 + vec3(0.06), vec3(0.92)), farina * 0.35);
             float ridge_phase = body_uv.y * 603.18579;
             float resolved = 1.0 - smoothstep(0.35, 1.2, fwidth(ridge_phase));
             float ridge = (0.5 + 0.5 * sin(ridge_phase)) * resolved;
-            ROUGHNESS = clamp(rough + ridge * 0.035, 0.72, 0.94);
-            SPECULAR = 0.30;
+            ROUGHNESS = clamp(rough + ridge * 0.035, 0.70, 0.92);
+            SPECULAR = 0.32;
             CLEARCOAT = 0.0;
-            // Lit grazing response only; no emission or global albedo lift.
-            RIM = pile ? 0.11 : 0.08;
-            RIM_TINT = 0.85;
+            // Lit grazing response and translucent wing scattering only; zero emission.
+            RIM = pile ? 0.20 : 0.24;
+            RIM_TINT = 0.92;
+            if (wing) {
+                SSS_STRENGTH = 0.24;
+                SSS_TRANSMITTANCE_COLOR = vec4(0.88, 0.92, 0.96, 1.0);
+                SSS_TRANSMITTANCE_DEPTH = 0.004;
+                BACKLIGHT += ALBEDO * vec3(0.92, 0.95, 1.0) * 0.55;
+            }
         }
     }
     // WP23 optical tissue layers. Palette and anatomical masks above remain the
     // pigment authority; no emission, global silver wash or animation changes.
     bool compound_eye = eye && (anim_body_style == 3 || anim_body_style == 6
         || anim_body_style == 7 || anim_body_style == 8 || anim_body_style == 9
-        || anim_body_style == 10 || anim_body_style == 14 || anim_body_style == 15);
+        || anim_body_style == 10 || anim_body_style == 14 || anim_body_style == 15
+        || anim_body_style == 16);
     bool amphibian_eye = (anim_body_style == 1 || anim_body_style == 2)
         && ((region > 1.5 && region < 2.5) || (region > 4.5 && region < 6.5));
     vec3 tissue_n = finite_surface_normal(tissue_base_normal, NORMAL);
@@ -1073,10 +1427,20 @@ void fragment() {
         // Stock GGX remains in charge of illumination. A small metallic fraction
         // carries colored structural reflectance; pigment stays dominant.
         ALBEDO *= mix(vec3(1.0), structural_tint, clean * 0.42);
-        METALLIC = clean * clamp(mean_R * 2.5, 0.06, 0.22);
-        SPECULAR = clamp(mean_R / 0.08, 0.35, 0.70);
+        METALLIC = max(METALLIC, clean * clamp(mean_R * 2.5, 0.06, 0.22));
+        if (anim_body_style == 3) {
+            METALLIC = max(METALLIC, 0.42 * clean);
+            ROUGHNESS = mix(ROUGHNESS, 0.28, clean);
+        } else if (anim_body_style == 6 && beetle_ember > 0.01) {
+            METALLIC = max(METALLIC, 0.36 * beetle_ember);
+        } else if (anim_body_style == 8 && kintsugi_vein > 0.01) {
+            METALLIC = max(METALLIC, 0.78 * kintsugi_vein);
+        } else if (anim_body_style == 15 && prism_a34 > 0.01) {
+            METALLIC = max(METALLIC, 0.34 * prism_a34);
+        }
+        SPECULAR = max(SPECULAR, clamp(mean_R / 0.08, 0.35, 0.70));
         ROUGHNESS = mix(ROUGHNESS, 0.24, clean * 0.68);
-        CLEARCOAT = 0.35 * clean;
+        CLEARCOAT = max(CLEARCOAT, 0.35 * clean);
         CLEARCOAT_ROUGHNESS = 0.18;
     }
     // Shell and mouth labels must not turn into wet translucent body tissue.
@@ -1098,36 +1462,151 @@ void fragment() {
         // Keep the glandular relief visible: the film is thin, not a lacquer.
         ROUGHNESS = clamp(ROUGHNESS * mix(1.0, 0.86, tissue_mucus), 0.26, 0.62);
     }
-    if (tissue_aquatic > 0.0 && !eye && !(region > 6.5 && region < 7.5)) {
-        vec3 p = skin_position;
-        float stripe = (1.0 - smoothstep(0.012, 0.035, abs(p.y - 0.055)))
-            * smoothstep(0.018, 0.055, abs(p.z));
-        float platelet = 0.8 + 0.2 * sin(p.x * 240.0 + p.z * 65.0);
-        vec3 guanine = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 310.0 + genes.y * 65.0);
-        guanine /= max(dot(guanine, vec3(0.2126, 0.7152, 0.0722)), 0.01);
-        ALBEDO = mix(ALBEDO, ALBEDO * clamp(guanine, vec3(0.65), vec3(1.5)), stripe * 0.45);
-        METALLIC = max(METALLIC, 0.65 * stripe * platelet);
-        ROUGHNESS = mix(ROUGHNESS, 0.12, stripe);
-        SSS_STRENGTH = max(SSS_STRENGTH, 0.45 * tissue_aquatic);
-        SSS_TRANSMITTANCE_COLOR = vec4(ALBEDO * vec3(0.85, 0.55, 0.30), 1.0);
-        SSS_TRANSMITTANCE_DEPTH = 0.004;
-        BACKLIGHT = ALBEDO * vec3(0.38, 0.20, 0.09) * tissue_aquatic;
-        // A recessed tissue lookup gives internal spine/gut silhouettes without
-        // making overlapping opaque body surfaces sort as transparent shells.
-        vec3 ray = refract(-VIEW, tissue_n, 1.0 / 1.36);
-        vec2 internal_p = p.xy + vec2(dot(ray, tissue_t), dot(ray, tissue_b)) * 0.025;
-        float axial = 1.0 - smoothstep(0.007, 0.017, abs(internal_p.y - 0.055));
-        float nodes = 0.65 + 0.35 * cos(internal_p.x * 100.0);
-        float gut = (1.0 - smoothstep(0.025, 0.050, length(internal_p - vec2(0.02, 0.045))));
-        float internal_mask = max(axial * nodes * 0.24, gut * 0.18) * tissue_aquatic;
-        if (anim_body_style == 12) {
-            vec2 shell_p = body_uv - vec2(0.5) + vec2(dot(ray, tissue_t), dot(ray, tissue_b)) * 0.03;
-            float coil_phase = length(shell_p) * 27.0 - (dot(shell_p, shell_p) > 1e-8 ? atan(shell_p.y, shell_p.x) : 0.0) * 1.4;
-            float coiled_viscera = 1.0 - smoothstep(0.13, 0.28, abs(sin(coil_phase)));
-            internal_mask = coiled_viscera * 0.16 * tissue_aquatic
-                * (region > 4.5 && region < 5.5 ? 1.0 : 0.0);
+    // Post-mucus species accents & translucent anatomical structures
+    if (anim_body_style == 2 && !eye) {
+        if (region > 7.5 && region < 8.5) {
+            float fleck = smoothstep(0.50, 0.78, skin_noise(skin_position * 85.0 + vec3(seed)));
+            METALLIC = 0.22 * fleck;
+            ROUGHNESS = 0.34;
+            SSS_STRENGTH = 0.48;
+            SSS_TRANSMITTANCE_COLOR = vec4(0.95, 0.52, 0.16, 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.004;
+            BACKLIGHT += ALBEDO * vec3(1.0, 0.55, 0.18) * 0.65;
+        } else if (region > 8.5) {
+            METALLIC = 0.26;
+            CLEARCOAT = 0.55;
         }
-        ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.55, 0.30, 0.22), internal_mask);
+    } else if (anim_body_style == 1 && !eye && region > 7.5) {
+        SSS_STRENGTH = 0.68;
+        SSS_TRANSMITTANCE_COLOR = vec4(0.95, 0.42, 0.14, 1.0);
+        SSS_TRANSMITTANCE_DEPTH = 0.005;
+        BACKLIGHT += ALBEDO * vec3(1.0, 0.45, 0.16) * 0.95;
+        CLEARCOAT = 0.68;
+    } else if (anim_body_style == 5 && !eye) {
+        METALLIC = 0.12;
+        CLEARCOAT = 0.62;
+        CLEARCOAT_ROUGHNESS = 0.08;
+        float axial = 1.0 - body_uv.x;
+        float collar = smoothstep(0.18, 0.22, axial) * (1.0 - smoothstep(0.32, 0.36, axial));
+        SSS_STRENGTH = mix(SSS_STRENGTH, 0.35, collar);
+        BACKLIGHT += ALBEDO * vec3(0.95, 0.55, 0.40) * collar * 0.45;
+    } else if (anim_body_style == 4 && anim_role > 2.5 && !eye) {
+        if (region > 7.5 && region < 8.5) {
+            SSS_STRENGTH = 0.50;
+            SSS_TRANSMITTANCE_COLOR = vec4(0.68, 0.92, 0.74, 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.004;
+            BACKLIGHT += ALBEDO * 0.65;
+        } else if (region > 8.5) {
+            ROUGHNESS = 0.035;
+            SPECULAR = 0.92;
+            CLEARCOAT = 1.0;
+            CLEARCOAT_ROUGHNESS = 0.02;
+            vec3 drop_world_n = finite_surface_normal((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz, vec3(0.0, 1.0, 0.0));
+            EMISSION += eye_catchlight(world_vertex, drop_world_n, CAMERA_POSITION_WORLD) * 0.38 * (1.0 - 0.55 * night_factor);
+        }
+    } else if (anim_body_style == 7 && region > 4.5 && anim_role > 2.5) {
+        BACKLIGHT += ALBEDO * vec3(0.85, 0.90, 1.0) * 0.55;
+        CLEARCOAT = 0.45;
+    } else if (anim_body_style == 10 && !eye) {
+        if (region > 7.5 && region < 8.5) {
+            ROUGHNESS = 0.04;
+            SPECULAR = 0.90;
+            CLEARCOAT = 1.0;
+            CLEARCOAT_ROUGHNESS = 0.02;
+            SSS_STRENGTH = 0.55;
+            SSS_TRANSMITTANCE_COLOR = vec4(0.95, 0.65, 0.18, 1.0);
+            BACKLIGHT += vec3(0.95, 0.62, 0.18) * 0.65;
+            vec3 oc_world_n = finite_surface_normal((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz, vec3(0.0, 1.0, 0.0));
+            EMISSION += eye_catchlight(world_vertex, oc_world_n, CAMERA_POSITION_WORLD) * 0.35 * (1.0 - 0.55 * night_factor);
+        } else if (region > 4.5 && region < 5.5) {
+            METALLIC = 0.14;
+            CLEARCOAT = 0.45;
+        } else if (region > 3.5 && region < 4.5 && anim_role < 2.5) {
+            SSS_STRENGTH = 0.45;
+            SSS_TRANSMITTANCE_COLOR = vec4(0.95, 0.25, 0.20, 1.0);
+            BACKLIGHT = ALBEDO * vec3(1.0, 0.35, 0.22) * 1.3;
+        }
+    } else if (anim_body_style == 16 && !eye) {
+        if (region > 7.5 && region < 8.5) {
+            ROUGHNESS = 0.16;
+            CLEARCOAT = 0.75;
+            SPECULAR = 0.72;
+        } else if (region > 4.5 && region < 5.5 && anim_role > 1.5) {
+            SSS_STRENGTH = 0.45;
+            BACKLIGHT = ALBEDO * vec3(0.95, 0.62, 0.68) * 0.95;
+        }
+    }
+    if (tissue_aquatic > 0.0 && !eye && (!(region > 6.5 && region < 7.5) || anim_body_style == 12)) {
+        vec3 p = skin_position;
+        vec3 ray = refract(-VIEW, tissue_n, 1.0 / 1.38);
+        if (anim_body_style == 9) {
+            // Emberglass swimmer: Snell-refracted golden hepatopancreas & crimson-ember dorsal artery
+            vec2 ip = p.xy + vec2(dot(ray, tissue_t), dot(ray, tissue_b)) * 0.032;
+            float hepato = 1.0 - smoothstep(0.65, 1.05, length((ip - vec2(0.20, 0.195)) / vec2(0.095, 0.045)));
+            float ab_t = clamp((-0.02 - ip.x) / 0.41, 0.0, 1.0);
+            float y_spine = ip.x > -0.02 ? 0.220 - 0.025 * (1.0 - smoothstep(0.0, 0.32, ip.x))
+                : 0.225 - ab_t * ab_t * 0.088;
+            float artery_d = abs(ip.y - y_spine);
+            float main_artery = (1.0 - smoothstep(0.008, 0.022, artery_d)) * smoothstep(-0.46, -0.34, ip.x) * (1.0 - smoothstep(0.28, 0.36, ip.x));
+            float lateral_veins = pow(max(0.0, sin(ip.x * 55.0 + artery_d * 80.0)), 6.0) * (1.0 - smoothstep(0.020, 0.065, artery_d))
+                * smoothstep(-0.40, -0.20, ip.x) * (1.0 - smoothstep(0.24, 0.34, ip.x));
+            float artery = clamp(main_artery + lateral_veins * 0.55, 0.0, 1.0);
+            ALBEDO = mix(ALBEDO, vec3(0.88, 0.56, 0.14), hepato * 0.72);
+            ALBEDO = mix(ALBEDO, vec3(0.90, 0.10, 0.06), artery * 0.85);
+            SSS_STRENGTH = 0.78;
+            SSS_TRANSMITTANCE_COLOR = vec4(0.95, 0.42, 0.18, 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.006;
+            BACKLIGHT = mix(ALBEDO, vec3(0.95, 0.42, 0.18), 0.55) * 1.15;
+        } else if (anim_body_style == 12) {
+            if ((region > 4.5 && region < 5.5) || (region > 6.5 && region < 7.5)) {
+                // Glasscoil shell: Snell-refracted glowing honey-amber internal spire whorls
+                vec2 shell_xy = (p.xy - vec2(-0.09, 0.200)) + vec2(dot(ray, tissue_t), dot(ray, tissue_b)) * 0.032;
+                float r_s = length(shell_xy);
+                float ang_s = dot(shell_xy, shell_xy) > 1e-8 ? atan(shell_xy.y, shell_xy.x) : 0.0;
+                float whorl = 1.0 - smoothstep(0.18, 0.45, abs(sin(log(max(r_s, 0.008)) * 7.5 - ang_s)));
+                float inner_glow = (1.0 - smoothstep(0.04, 0.17, r_s)) * (1.0 - smoothstep(0.65, 0.95, body_uv.x));
+                float viscera_mask = clamp(max(whorl * 0.65, inner_glow * 0.85), 0.0, 1.0);
+                ALBEDO = mix(ALBEDO, vec3(0.92, 0.58, 0.16), viscera_mask * 0.75);
+                ROUGHNESS = 0.12;
+                CLEARCOAT = 0.88;
+                CLEARCOAT_ROUGHNESS = 0.04;
+                SSS_STRENGTH = 0.65;
+                SSS_TRANSMITTANCE_COLOR = vec4(0.95, 0.65, 0.22, 1.0);
+                SSS_TRANSMITTANCE_DEPTH = 0.005;
+                BACKLIGHT = vec3(0.95, 0.62, 0.20) * 0.85;
+            } else {
+                SSS_STRENGTH = 0.35;
+                SSS_TRANSMITTANCE_COLOR = vec4(0.62, 0.82, 0.65, 1.0);
+                SSS_TRANSMITTANCE_DEPTH = 0.004;
+                BACKLIGHT = ALBEDO * vec3(0.75, 0.90, 0.72) * 0.55;
+            }
+        } else if (anim_body_style == 11) {
+            SSS_STRENGTH = max(SSS_STRENGTH, 0.35 * tissue_aquatic);
+            SSS_TRANSMITTANCE_COLOR = vec4(ALBEDO * vec3(0.85, 0.65, 0.40), 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.004;
+            if (!glintfin_fin) {
+                BACKLIGHT = ALBEDO * vec3(0.45, 0.35, 0.25) * tissue_aquatic;
+            }
+        } else {
+            float stripe = (1.0 - smoothstep(0.012, 0.035, abs(p.y - 0.055)))
+                * smoothstep(0.018, 0.055, abs(p.z));
+            float platelet = 0.8 + 0.2 * sin(p.x * 240.0 + p.z * 65.0);
+            vec3 guanine = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 310.0 + genes.y * 65.0);
+            guanine /= max(dot(guanine, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+            ALBEDO = mix(ALBEDO, ALBEDO * clamp(guanine, vec3(0.65), vec3(1.5)), stripe * 0.45);
+            METALLIC = max(METALLIC, 0.65 * stripe * platelet);
+            ROUGHNESS = mix(ROUGHNESS, 0.12, stripe);
+            SSS_STRENGTH = max(SSS_STRENGTH, 0.45 * tissue_aquatic);
+            SSS_TRANSMITTANCE_COLOR = vec4(ALBEDO * vec3(0.85, 0.55, 0.30), 1.0);
+            SSS_TRANSMITTANCE_DEPTH = 0.004;
+            BACKLIGHT = ALBEDO * vec3(0.38, 0.20, 0.09) * tissue_aquatic;
+            vec2 internal_p = p.xy + vec2(dot(ray, tissue_t), dot(ray, tissue_b)) * 0.025;
+            float axial = 1.0 - smoothstep(0.007, 0.017, abs(internal_p.y - 0.055));
+            float nodes = 0.65 + 0.35 * cos(internal_p.x * 100.0);
+            float gut = (1.0 - smoothstep(0.025, 0.050, length(internal_p - vec2(0.02, 0.045))));
+            float internal_mask = max(axial * nodes * 0.24, gut * 0.18) * tissue_aquatic;
+            ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.55, 0.30, 0.22), internal_mask);
+        }
     }
     if (compound_eye) {
         vec2 lens = tissue_hex_cell(body_uv * 65.0);
@@ -1141,20 +1620,27 @@ void fragment() {
             + (tissue_t * (lens.x + dome_n.x * 0.85) + tissue_b * (lens.y + dome_n.y * 0.85)) * 0.35 * resolved,
             tissue_n);
         float pseudopupil = pow(max(dot(NORMAL, VIEW), 0.0), 6.0);
-        // Dark glossy ommatidia around a deeper central pseudopupil.
-        vec3 ommatidia = mix(vec3(0.030, 0.010, 0.007), vec3(0.006, 0.007, 0.008), pseudopupil);
-        ALBEDO = mix(ommatidia, vec3(0.002, 0.003, 0.004), 1.0 - resolved * 0.55);
+        // Dark glossy ommatidia around a deeper central pseudopupil (olive-gold horizontal banding on reedjaw).
+        vec3 ommatidia = mix(vec3(0.014, 0.006, 0.003), vec3(0.003, 0.003, 0.004), pseudopupil);
+        if (anim_body_style == 16) {
+            float eye_band = 0.5 + 0.5 * sin(skin_position.y * 260.0 + skin_position.x * 20.0);
+            vec3 olive_eye = mix(vec3(0.06, 0.07, 0.02), vec3(0.28, 0.24, 0.06), smoothstep(0.45, 0.85, eye_band));
+            ommatidia = mix(olive_eye, vec3(0.006, 0.008, 0.004), pseudopupil * 0.75);
+        }
+        ALBEDO = mix(ommatidia, anim_body_style == 16 ? ommatidia : vec3(0.002, 0.002, 0.003), 1.0 - resolved * 0.55);
         ROUGHNESS = 0.055;
-        SPECULAR = 0.70;
+        SPECULAR = 0.55;
         METALLIC = 0.0;
-        CLEARCOAT = 1.0;
-        CLEARCOAT_ROUGHNESS = 0.03;
+        CLEARCOAT = 0.85;
+        CLEARCOAT_ROUGHNESS = 0.04;
         SSS_STRENGTH = 0.0;
         BACKLIGHT = vec3(0.0);
-        float compound_fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 5.0);
-        vec3 compound_world_n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
-        EMISSION += eye_catchlight(world_vertex, compound_world_n, CAMERA_POSITION_WORLD)
-            * (0.30 + 0.70 * compound_fresnel) * (1.0 - 0.55 * night_factor);
+        vec3 compound_world_n = finite_surface_normal((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz, vec3(0.0, 1.0, 0.0));
+        vec3 view_dir = normalize(CAMERA_POSITION_WORLD - world_vertex);
+        vec3 half_vec = normalize(view_dir + normalize(vec3(-0.34, 0.80, 0.50)));
+        float NdotH = max(dot(compound_world_n, half_vec), 0.0);
+        float pinpoint = pow(NdotH, 96.0);
+        EMISSION += vec3(1.0, 0.96, 0.90) * pinpoint * 0.42 * (1.0 - 0.55 * night_factor);
     } else if (amphibian_eye) {
         vec2 eye_uv = body_uv - vec2(0.5);
         vec3 view_ts = vec3(dot(VIEW, tissue_t), dot(VIEW, tissue_b), max(dot(VIEW, tissue_n), 0.05));
@@ -1200,10 +1686,10 @@ void fragment() {
             * (0.25 + 0.75 * eye_fresnel) * (1.0 - 0.55 * night_factor);
     }
 
-    // Fantastical firefly lantern (duskflicker / midge posterior abdomen):
-    // Turns on, cycles through the RGB spectrum, shuts off, and repeats.
-    if (anim_body_style == 14 && (region > 8.5 || skin_position.x < -0.16)) {
-        float butt_mask = clamp(max(step(8.5, region), smoothstep(-0.14, -0.21, skin_position.x)), 0.0, 1.0);
+    // Fantastical firefly lantern (duskflicker / midge terminal 3 needle segments, region 9):
+    // Pearlescent amber-opal with cyan/rose iridescence by day; spectrum-pulsing bioluminescence at night.
+    if (anim_body_style == 14 && region > 8.5) {
+        float butt_mask = step(8.5, region);
         float firefly_clock = (preview_time >= 0.0 ? preview_time : TIME) + seed * 2.37;
         float firefly_period = 3.6;
         float cycle_t = mod(firefly_clock, firefly_period);
@@ -1220,13 +1706,18 @@ void fragment() {
         vec3 rainbow = clamp(abs(mod(spectrum_phase * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
         rainbow = rainbow * rainbow * (3.0 - 2.0 * rainbow);
 
-        // Unlit lantern cuticle vs glowing fantastical bioluminescence
-        vec3 unlit_organ = vec3(0.24, 0.22, 0.17);
+        // Pearlescent amber-opal daylight base with thin-film cyan/rose iridescence
+        vec3 opal_irid = tissue_airy(max(dot(NORMAL, VIEW), 0.0), 395.0 + skin_position.x * 160.0);
+        opal_irid /= max(dot(opal_irid, vec3(0.2126, 0.7152, 0.0722)), 0.01);
+        vec3 unlit_organ = mix(vec3(0.78, 0.72, 0.52), vec3(0.78, 0.72, 0.52) * clamp(opal_irid, vec3(0.65), vec3(1.55)), 0.55);
         ALBEDO = mix(ALBEDO, mix(unlit_organ, rainbow, pulse), butt_mask);
         EMISSION = rainbow * pulse * 4.8;
-        ROUGHNESS = mix(ROUGHNESS, 0.15, butt_mask);
-        CLEARCOAT = max(CLEARCOAT, 0.5 * butt_mask);
-        CLEARCOAT_ROUGHNESS = 0.05;
+        ROUGHNESS = mix(ROUGHNESS, 0.14, butt_mask);
+        CLEARCOAT = max(CLEARCOAT, 0.65 * butt_mask);
+        CLEARCOAT_ROUGHNESS = 0.04;
+        SSS_STRENGTH = max(SSS_STRENGTH, 0.35 * butt_mask);
+        SSS_TRANSMITTANCE_COLOR = vec4(0.95, 0.80, 0.48, 1.0);
+        BACKLIGHT += unlit_organ * vec3(1.0, 0.82, 0.48) * 0.55 * butt_mask;
     }
 
     // Specular anti-aliasing: subpixel relief and pore gradients must widen the

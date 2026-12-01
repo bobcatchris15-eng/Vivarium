@@ -28,6 +28,7 @@ public partial class GuardianSecondaryMotion : SkeletonModifier3D
     private float _swayAngle;
     private float _swayVelocity;
     private float _snoutPhase;
+    private float _crestPhase;
 
     private float _blinkTimer;
     private float _nextBlinkInterval = 4.5f;
@@ -43,6 +44,7 @@ public partial class GuardianSecondaryMotion : SkeletonModifier3D
         _swayAngle = 0;
         _swayVelocity = 0;
         _snoutPhase = 0;
+        _crestPhase = 0;
         _blinkTimer = 0;
         _blinkProgress = -1f;
         _nextBlinkInterval = 4.5f;
@@ -118,14 +120,6 @@ public partial class GuardianSecondaryMotion : SkeletonModifier3D
                 skeleton.SetBonePoseRotation(_earRBone, poseRot * swayRot);
             }
 
-            // Apply reactive sway to crest (lateral roll)
-            if (_crestBone >= 0)
-            {
-                var poseRot = skeleton.GetBonePoseRotation(_crestBone);
-                var swayRot = new Quaternion(Vector3.Back, _swayAngle * 1.0f);
-                skeleton.SetBonePoseRotation(_crestBone, poseRot * swayRot);
-            }
-
             // Apply very subtle inertia (0.15f) for horns (dewhorn)
             if (_hornLBone >= 0)
             {
@@ -163,6 +157,21 @@ public partial class GuardianSecondaryMotion : SkeletonModifier3D
                 var swayRot = new Quaternion(Vector3.Up, _swayAngle * 0.5f);
                 skeleton.SetBonePoseRotation(_whiskersBone, poseRot * swayRot);
             }
+        }
+
+        // Apply ambient breeze/alive sway + reactive inertia to crest plumes (hushbill, crested_canopy)
+        if (_crestBone >= 0)
+        {
+            float crestSpeed = activity == GuardianActivity.Sleep ? 0.7f : 1.7f;
+            _crestPhase = (_crestPhase + dt * crestSpeed) % Mathf.Tau;
+            float ambientAmp = activity == GuardianActivity.Sleep ? 0.012f : 0.042f;
+            float ambientPitch = MathF.Sin(_crestPhase) * ambientAmp;
+            float ambientRoll = MathF.Cos(_crestPhase * 0.7f) * (ambientAmp * 0.6f);
+            float reactiveRoll = hasSway ? _swayAngle * 1.0f : 0f;
+            var poseRot = skeleton.GetBonePoseRotation(_crestBone);
+            var swayRot = new Quaternion(Vector3.Right, ambientPitch)
+                * new Quaternion(Vector3.Back, reactiveRoll + ambientRoll);
+            skeleton.SetBonePoseRotation(_crestBone, poseRot * swayRot);
         }
 
         // Apply subtle proboscis/nose-twitch oscillation during sniffing/foraging for dewhorn, woodland_omnivore, fernback

@@ -1,22 +1,376 @@
+using System;
+using System.Collections.Concurrent;
+using System.IO;
 using Godot;
 using Vivarium.Game.App;
 using Vivarium.Sim.Content;
 
 namespace Vivarium.Game.Render;
 
+internal sealed record ShootCardSet(ImageTexture AlbedoAlpha, ImageTexture NormalRough, ImageTexture OpticsGrowth, bool Is2x2);
+internal sealed record InflorSet(ImageTexture AlbedoAlpha, ImageTexture NormalRough, ImageTexture OpticsGrowth, bool Is2x2);
+
+internal static class ShootCardTextureCache
+{
+    private static readonly ConcurrentDictionary<string, ShootCardSet?> Cache = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, InflorSet?> InflorCache = new(StringComparer.Ordinal);
+
+    public static bool TryBind(ShaderMaterial material, string speciesId)
+    {
+        if (string.IsNullOrEmpty(speciesId))
+        {
+            material.SetShaderParameter("has_shoot_card", false);
+            material.SetShaderParameter("shoot_card_2x2", false);
+            material.SetShaderParameter("has_inflorescence_card", false);
+            material.SetShaderParameter("inflor_2x2", false);
+            return false;
+        }
+        var set = Cache.GetOrAdd(speciesId, Load);
+        if (set is null)
+        {
+            material.SetShaderParameter("has_shoot_card", false);
+            material.SetShaderParameter("shoot_card_2x2", false);
+        }
+        else
+        {
+            material.SetShaderParameter("has_shoot_card", true);
+            material.SetShaderParameter("shoot_card_2x2", set.Is2x2);
+            material.SetShaderParameter("shoot_albedo_alpha", set.AlbedoAlpha);
+            material.SetShaderParameter("shoot_normal_rough", set.NormalRough);
+            material.SetShaderParameter("shoot_optics_growth", set.OpticsGrowth);
+        }
+
+        var inflor = InflorCache.GetOrAdd(speciesId, LoadInflor);
+        if (inflor is null)
+        {
+            material.SetShaderParameter("has_inflorescence_card", false);
+            material.SetShaderParameter("inflor_2x2", false);
+        }
+        else
+        {
+            material.SetShaderParameter("has_inflorescence_card", true);
+            material.SetShaderParameter("inflor_2x2", inflor.Is2x2);
+            material.SetShaderParameter("inflor_albedo_alpha", inflor.AlbedoAlpha);
+            material.SetShaderParameter("inflor_normal_rough", inflor.NormalRough);
+            material.SetShaderParameter("inflor_optics_growth", inflor.OpticsGrowth);
+        }
+
+        return set is not null;
+    }
+
+    private static ShootCardSet? Load(string speciesId)
+    {
+        if (!TryLoadTriplet(
+                $"res://Textures/ShootCards/{speciesId}/albedo_alpha.png",
+                $"res://Textures/ShootCards/{speciesId}/normal_rough.png",
+                $"res://Textures/ShootCards/{speciesId}/optics_growth.png",
+                out var albedo, out var normal, out var optics))
+            return null;
+
+        return new ShootCardSet(albedo!, normal!, optics!, albedo!.GetWidth() >= 1024);
+    }
+
+    private static InflorSet? LoadInflor(string speciesId)
+    {
+        if (!TryLoadTriplet(
+                $"res://Textures/ShootCards/{speciesId}/inflor_albedo_alpha.png",
+                $"res://Textures/ShootCards/{speciesId}/inflor_normal_rough.png",
+                $"res://Textures/ShootCards/{speciesId}/inflor_optics_growth.png",
+                out var albedo, out var normal, out var optics))
+            return null;
+
+        return new InflorSet(albedo!, normal!, optics!, albedo!.GetWidth() >= 1024);
+    }
+
+    private static bool TryLoadTriplet(
+        string albedoResPath,
+        string normalResPath,
+        string opticsResPath,
+        out ImageTexture? albedo,
+        out ImageTexture? normal,
+        out ImageTexture? optics)
+    {
+        albedo = null;
+        normal = null;
+        optics = null;
+
+        string albedoPath = ProjectSettings.GlobalizePath(albedoResPath);
+        string normalPath = ProjectSettings.GlobalizePath(normalResPath);
+        string opticsPath = ProjectSettings.GlobalizePath(opticsResPath);
+        if (!File.Exists(albedoPath) || !File.Exists(normalPath) || !File.Exists(opticsPath))
+            return false;
+
+        albedo = LoadTexture(albedoPath);
+        if (albedo is null) return false;
+        normal = LoadTexture(normalPath);
+        if (normal is null) { albedo.Dispose(); albedo = null; return false; }
+        optics = LoadTexture(opticsPath);
+        if (optics is null) { albedo.Dispose(); normal.Dispose(); albedo = null; normal = null; return false; }
+
+        return true;
+    }
+
+    private static ImageTexture? LoadTexture(string absPath)
+    {
+        using var img = Godot.Image.LoadFromFile(absPath);
+        if (img == null || img.IsEmpty())
+            return null;
+        img.GenerateMipmaps();
+        return ImageTexture.CreateFromImage(img);
+    }
+}
+
 /// <summary>Render-only tissue palettes. Geometry and ecological species definitions remain independent.</summary>
 internal static class FloraSurfaceProfiles
 {
     internal readonly record struct LeafSurface(Vector3 Top, Vector3 Back, int Type, float Veins, float Sheen, float Transmission);
+    internal readonly record struct LeafOpticsResolved(
+        int LeafClass,
+        Vector3 ThicknessMm,
+        Vector4 RoughnessParams,
+        Vector3 TransmissionColor,
+        float Farina,
+        float Turgor,
+        float CuticleSheen,
+        float FrontRoughness,
+        float BackRoughness,
+        float TransmissionStrength,
+        float SpecularF0,
+        float DiffuseWrap);
+
+    internal static LeafOpticsResolved ResolveLeafOptics(string id, FloraSpeciesDef? species, LeafSurface leaf)
+    {
+        int leafClass;
+        Vector3 thicknessMm;
+        Vector4 roughnessParams;
+        Vector3 transmissionColor;
+        float farina;
+        float turgor;
+        float cuticleSheen;
+        float frontRoughness;
+        float backRoughness;
+        float transmissionStrength;
+        float specularF0;
+        float diffuseWrap;
+
+        if (species?.Leaf is { } lm)
+        {
+            leafClass = (int)lm.Class;
+            thicknessMm = new Vector3((float)lm.LaminaThicknessMm, (float)lm.MidribThicknessMm, (float)lm.EdgeThicknessMm);
+            roughnessParams = new Vector4((float)lm.FrontRoughness, (float)lm.BackRoughness, (float)lm.VeinRoughness, (float)lm.WaxRoughness);
+            transmissionColor = new Vector3((float)lm.TransmissionColor[0], (float)lm.TransmissionColor[1], (float)lm.TransmissionColor[2]);
+            farina = (float)lm.Farina;
+            turgor = (float)lm.Turgor;
+            cuticleSheen = (float)lm.CuticleSheen;
+            frontRoughness = (float)lm.FrontRoughness;
+            backRoughness = (float)lm.BackRoughness;
+            transmissionStrength = (float)lm.TransmissionStrength;
+            specularF0 = (float)lm.SpecularF0;
+            diffuseWrap = lm.Class == LeafOpticsClass.Thin ? 0.55f : 0.20f;
+        }
+        else
+        {
+            leafClass = 0;
+            bool isConifer = leaf.Type == 1;
+            bool isFern = leaf.Type == 2;
+            bool isWaxy = leaf.Type == 3 || leaf.Sheen >= 0.36f;
+            thicknessMm = isConifer ? new Vector3(0.30f, 0.55f, 0.14f)
+                : isFern ? new Vector3(0.15f, 0.52f, 0.08f)
+                : isWaxy ? new Vector3(0.26f, 0.95f, 0.12f)
+                : new Vector3(0.20f, 0.80f, 0.10f);
+            cuticleSheen = Mathf.Clamp(leaf.Sheen, 0.08f, 0.82f);
+            frontRoughness = Mathf.Clamp(0.68f - cuticleSheen * 0.72f, 0.28f, 0.78f);
+            backRoughness = Mathf.Clamp(frontRoughness + 0.28f, 0.64f, 0.90f);
+            float veinRoughness = Mathf.Clamp(frontRoughness + 0.18f, 0.50f, 0.84f);
+            float waxRoughness = Mathf.Clamp(frontRoughness - 0.12f, 0.18f, 0.62f);
+            roughnessParams = new Vector4(frontRoughness, backRoughness, veinRoughness, waxRoughness);
+            transmissionColor = new Vector3(
+                Mathf.Clamp(leaf.Top.X * 3.5f + 0.18f, 0.22f, 0.55f),
+                Mathf.Clamp(leaf.Top.Y * 3.2f + 0.25f, 0.48f, 0.80f),
+                Mathf.Clamp(leaf.Top.Z * 1.4f + 0.06f, 0.08f, 0.28f));
+            farina = 0.0f;
+            turgor = 1.0f;
+            transmissionStrength = leaf.Transmission;
+            specularF0 = isWaxy ? 0.040f : 0.034f;
+            diffuseWrap = 0.55f;
+        }
+
+        // Targeted optical calibrations for woody, glossy/wet, and matte/felted species.
+        switch (id)
+        {
+            case "silverfelt":
+                farina = 0.65f;
+                cuticleSheen = 0.10f;
+                frontRoughness = 0.86f;
+                backRoughness = 0.92f;
+                roughnessParams = new Vector4(0.86f, 0.92f, 0.88f, 0.82f);
+                specularF0 = 0.028f;
+                break;
+            case "miremyrtle":
+                cuticleSheen = MathF.Max(cuticleSheen, 0.42f);
+                frontRoughness = MathF.Min(frontRoughness, 0.42f);
+                roughnessParams = new Vector4(frontRoughness, backRoughness, 0.56f, 0.30f);
+                break;
+            case "greywatch":
+                farina = 0.30f;
+                cuticleSheen = 0.24f;
+                frontRoughness = 0.66f;
+                backRoughness = 0.78f;
+                roughnessParams = new Vector4(0.66f, 0.78f, 0.72f, 0.54f);
+                specularF0 = 0.032f;
+                break;
+            case "shiverleaf":
+                farina = 0.08f;
+                cuticleSheen = 0.54f;
+                frontRoughness = 0.34f;
+                backRoughness = 0.78f;
+                roughnessParams = new Vector4(0.34f, 0.78f, 0.52f, 0.24f);
+                specularF0 = 0.038f;
+                break;
+            case "mirrorleaf":
+                farina = 0.0f;
+                cuticleSheen = 0.60f;
+                frontRoughness = 0.28f;
+                backRoughness = 0.65f;
+                roughnessParams = new Vector4(0.28f, 0.65f, 0.48f, 0.22f);
+                specularF0 = 0.040f;
+                break;
+            case "mirrorstrap_fern":
+                farina = 0.0f;
+                cuticleSheen = 0.72f;
+                frontRoughness = 0.24f;
+                backRoughness = 0.64f;
+                roughnessParams = new Vector4(0.24f, 0.64f, 0.44f, 0.20f);
+                specularF0 = 0.042f;
+                break;
+            case "glasslily":
+                farina = 0.0f;
+                cuticleSheen = 0.58f;
+                frontRoughness = 0.30f;
+                backRoughness = 0.62f;
+                roughnessParams = new Vector4(0.30f, 0.62f, 0.48f, 0.24f);
+                specularF0 = 0.040f;
+                break;
+            case "rainshield":
+                farina = 0.0f;
+                cuticleSheen = 0.46f;
+                frontRoughness = 0.40f;
+                backRoughness = 0.67f;
+                roughnessParams = new Vector4(0.40f, 0.67f, 0.49f, 0.31f);
+                specularF0 = 0.040f;
+                break;
+            case "fenhook":
+                farina = 0.0f;
+                cuticleSheen = 0.72f;
+                frontRoughness = 0.24f;
+                backRoughness = 0.60f;
+                roughnessParams = new Vector4(0.24f, 0.60f, 0.45f, 0.18f);
+                specularF0 = 0.040f;
+                break;
+            case "siltstars":
+                farina = 0.0f;
+                cuticleSheen = 0.70f;
+                frontRoughness = 0.24f;
+                backRoughness = 0.62f;
+                roughnessParams = new Vector4(0.24f, 0.62f, 0.44f, 0.19f);
+                specularF0 = 0.040f;
+                break;
+            case "brooklace":
+                farina = 0.0f;
+                cuticleSheen = 0.68f;
+                frontRoughness = 0.26f;
+                backRoughness = 0.64f;
+                roughnessParams = new Vector4(0.26f, 0.64f, 0.48f, 0.20f);
+                specularF0 = 0.040f;
+                break;
+            case "streamribbon":
+                farina = 0.0f;
+                cuticleSheen = 0.66f;
+                frontRoughness = 0.26f;
+                backRoughness = 0.62f;
+                roughnessParams = new Vector4(0.26f, 0.62f, 0.46f, 0.20f);
+                specularF0 = 0.040f;
+                break;
+            case "burlmantle":
+                farina = 0.14f;
+                cuticleSheen = 0.12f;
+                frontRoughness = 0.86f;
+                backRoughness = 0.93f;
+                roughnessParams = new Vector4(0.86f, 0.93f, 0.88f, 0.80f);
+                specularF0 = 0.028f;
+                break;
+            case "mooncoin":
+                farina = MathF.Max(farina, 0.72f);
+                cuticleSheen = 0.14f;
+                frontRoughness = 0.84f;
+                backRoughness = 0.92f;
+                roughnessParams = new Vector4(0.84f, 0.92f, 0.88f, 0.78f);
+                specularF0 = 0.028f;
+                break;
+            case "frosttussock":
+                farina = MathF.Max(farina, 0.48f);
+                cuticleSheen = 0.16f;
+                frontRoughness = 0.80f;
+                backRoughness = 0.90f;
+                roughnessParams = new Vector4(0.80f, 0.90f, 0.84f, 0.74f);
+                specularF0 = 0.030f;
+                break;
+            case "ashwire":
+                farina = MathF.Max(farina, 0.42f);
+                cuticleSheen = 0.14f;
+                frontRoughness = 0.82f;
+                backRoughness = 0.92f;
+                roughnessParams = new Vector4(0.82f, 0.92f, 0.86f, 0.78f);
+                specularF0 = 0.030f;
+                break;
+            case "brightknot":
+                farina = MathF.Max(farina, 0.28f);
+                break;
+            case "silverweed":
+                farina = MathF.Max(farina, 0.45f);
+                break;
+            case "glassfinger":
+                farina = 0.0f;
+                cuticleSheen = 0.80f;
+                frontRoughness = 0.22f;
+                backRoughness = 0.36f;
+                roughnessParams = new Vector4(0.22f, 0.36f, 0.28f, 0.16f);
+                specularF0 = 0.044f;
+                break;
+        }
+
+        return new LeafOpticsResolved(
+            leafClass, thicknessMm, roughnessParams, transmissionColor,
+            farina, turgor, cuticleSheen, frontRoughness, backRoughness,
+            transmissionStrength, specularF0, diffuseWrap);
+    }
 
     public static void Bind(ShaderMaterial material, FloraSpeciesDef species, bool photographedLeaves = true)
     {
         if (species.Id == "plumegrass")
             material.SetShaderParameter("pampas_plume_color", new Vector3(0.84f, 0.76f, 0.59f));
+        material.SetShaderParameter("prismatic_plume", species.Id == "plumegrass");
+        material.SetShaderParameter("velvet_flower", species.Id == "cragparasol");
         material.SetShaderParameter("ghost_membrane", species.Id == "ghostbonnet" ? 1.0f : 0.0f);
         material.SetShaderParameter("dewbonnet_gills", species.Id == "dewbonnet");
         if (species.Id == "dewbonnet")
             material.SetShaderParameter("dewbonnet_gill_normal", GD.Load<Texture2D>("res://Textures/Fungi/dewbonnet_gills_normal.png"));
+        material.SetShaderParameter("fungal_material_mode", species.Id switch
+        {
+            "rain_jelly" => 1,
+            "glass_antlers" => 2,
+            "carrion_bell" or "reekhorn" => 3,
+            "duskpuff" => 4,
+            "dewbonnet" => 5,
+            _ => 0,
+        });
+        material.SetShaderParameter("moss_material_mode", species.Id switch
+        {
+            "bogglass_moss" or "slickmantle" => 1,
+            "silkgleam_moss" or "velvetweave_moss" => 2,
+            _ => 0,
+        });
+        material.SetShaderParameter("sundew_mucilage", species.Id == "blue_sundew");
         var leaf = Leaf(species.Id);
         material.SetShaderParameter("leaf_top", leaf.Top);
         material.SetShaderParameter("top_pigment", leaf.Top);
@@ -24,43 +378,35 @@ internal static class FloraSurfaceProfiles
         material.SetShaderParameter("back_pigment", leaf.Back);
         material.SetShaderParameter("leaf_type", leaf.Type);
         // Stem epidermis families: 0 herb, 1 reed/grass, 2 fleshy, 3 woody shoot.
-        int stemFamily = leaf.Type == 5 ? 1 : leaf.Type == 4 ? 2 :
+        int stemFamily = species.Id == "rainshield" ? 0 : leaf.Type == 5 ? 1 : leaf.Type == 4 ? 2 :
             species.Woody != null || species.Climber != null ? 3 : 0;
         material.SetShaderParameter("stem_family", stemFamily);
         material.SetShaderParameter("vein_strength", leaf.Veins);
-        material.SetShaderParameter("cuticle_sheen", leaf.Sheen);
-        material.SetShaderParameter("leaf_roughness", Mathf.Clamp(0.72f - leaf.Sheen * 0.22f, 0.42f, 0.85f));
-        material.SetShaderParameter("back_roughness", 0.82f);
-        material.SetShaderParameter("leaf_transmission", leaf.Transmission);
-        material.SetShaderParameter("transmission", leaf.Transmission);
-        if (species.Leaf is { } lm)
-        {
-            material.SetShaderParameter("leaf_class", (int)lm.Class);
-            material.SetShaderParameter("leaf_thickness_mm", new Vector3((float)lm.LaminaThicknessMm, (float)lm.MidribThicknessMm, (float)lm.EdgeThicknessMm));
-            material.SetShaderParameter("leaf_roughness_params", new Vector4((float)lm.FrontRoughness, (float)lm.BackRoughness, (float)lm.VeinRoughness, (float)lm.WaxRoughness));
-            material.SetShaderParameter("leaf_transmission_color", new Vector3((float)lm.TransmissionColor[0], (float)lm.TransmissionColor[1], (float)lm.TransmissionColor[2]));
-            material.SetShaderParameter("farina_strength", (float)lm.Farina);
-            material.SetShaderParameter("leaf_turgor", (float)lm.Turgor);
-            material.SetShaderParameter("cuticle_sheen", (float)lm.CuticleSheen);
-            material.SetShaderParameter("leaf_roughness", (float)lm.FrontRoughness);
-            material.SetShaderParameter("back_roughness", (float)lm.BackRoughness);
-            material.SetShaderParameter("leaf_transmission", (float)lm.TransmissionStrength);
-            material.SetShaderParameter("transmission", (float)lm.TransmissionStrength);
-            material.SetShaderParameter("tissue_material_f0", (float)lm.SpecularF0);
-            material.SetShaderParameter("tissue_diffuse_wrap", lm.Class == LeafOpticsClass.Thin ? 0.55f : 0.20f);
-        }
+        var optics = ResolveLeafOptics(species.Id, species, leaf);
+        material.SetShaderParameter("leaf_class", optics.LeafClass);
+        material.SetShaderParameter("leaf_thickness_mm", optics.ThicknessMm);
+        material.SetShaderParameter("leaf_roughness_params", optics.RoughnessParams);
+        material.SetShaderParameter("leaf_transmission_color", optics.TransmissionColor);
+        material.SetShaderParameter("farina_strength", optics.Farina);
+        material.SetShaderParameter("leaf_turgor", optics.Turgor);
+        material.SetShaderParameter("cuticle_sheen", optics.CuticleSheen);
+        material.SetShaderParameter("leaf_roughness", optics.FrontRoughness);
+        material.SetShaderParameter("back_roughness", optics.BackRoughness);
+        material.SetShaderParameter("leaf_transmission", optics.TransmissionStrength);
+        material.SetShaderParameter("transmission", optics.TransmissionStrength);
+        material.SetShaderParameter("tissue_material_f0", optics.SpecularF0);
+        material.SetShaderParameter("tissue_diffuse_wrap", optics.DiffuseWrap);
         material.SetShaderParameter("leaf_pattern", LeafPattern(species.Id));
         material.SetShaderParameter("leaf_variegation", Variegation(species.Id));
         material.SetShaderParameter("pitcher_tissue", species.Id == "pitcher_plant");
         material.SetShaderParameter("single_leaf_sheets", species.Id is "pitcher_plant" or "blue_sundew"
-            or "snaptrap" or "veilblade" or "hookthicket" or "kinkcane"
-            or "veilfern" or "streamribbon" or "ringreed" or "frosttussock"
-            or "glassrush" or "coinrunner" or "trifold" or "prismstar" or "fencomb"
-            or "plumegrass"
+            or "snaptrap" or "hookthicket" or "kinkcane"
+            or "veilfern" or "coinrunner" or "trifold" or "prismstar"
             or "miremyrtle" or "nutglade" or "thornmantle" or "greywatch" or "silverfelt"
             or "lanternbrush" or "moonbark" or "shiverleaf" or "fenforge" or "banksorrow"
             or "mirespire" or "witchberry");
-        if (photographedLeaves && Scan(species.Id) is { } scan)
+        bool isMonocotGraminoid = leaf.Type == 5 || species.Id is "veilblade" or "frosttussock" or "glassrush" or "ringreed" or "plumegrass" or "streamribbon" or "fencomb";
+        if (photographedLeaves && !isMonocotGraminoid && Scan(species.Id) is { } scan)
         {
             material.SetShaderParameter("leaf_scan_col", GD.Load<Texture2D>($"res://Textures/Leaves/{scan.Asset}_2K-JPG_Color.jpg"));
             material.SetShaderParameter("leaf_scan_nrm", GD.Load<Texture2D>($"res://Textures/Leaves/{scan.Asset}_2K-JPG_NormalGL.jpg"));
@@ -86,6 +432,10 @@ internal static class FloraSurfaceProfiles
             "fungus" => 0.22f,
             _ => 0f,
         });
+
+        material.SetShaderParameter("abaxial_sori", species.Id == "mirrorstrap_fern");
+        material.SetShaderParameter("shoot_card_vertex_tint", species.Id == "emberbracken");
+        ShootCardTextureCache.TryBind(material, species.Id);
     }
 
     // Type: 0 broadleaf, 1 fine needle, 2 fern, 3 waxy, 4 succulent, 5 grass/reed.
@@ -121,7 +471,7 @@ internal static class FloraSurfaceProfiles
         "kinkcane" => new(new(.055f, .21f, .04f), new(.08f, .23f, .055f), 5, .20f, .30f, .32f),
         "hookthicket" => new(new(.026f, .088f, .052f), new(.092f, .120f, .115f), 0, .48f, .16f, .34f),
         "blue_sundew" => new(new(.055f, .20f, .23f), new(.10f, .23f, .27f), 0, .22f, .48f, .28f),
-        "snaptrap" => new(new(.06f, .20f, .042f), new(.09f, .22f, .06f), 0, .35f, .32f, .22f),
+        "snaptrap" => new(new(.32f, .025f, .035f), new(.047f, .178f, .022f), 0, .35f, .32f, .22f),
         // Plumegrass is a grass: parallel striations, a glaucous blade, and enough
         // transmission to read as a thin sunlit blade rather than a painted card.
         "plumegrass" => new(new(.082f, .112f, .066f), new(.132f, .144f, .090f), 5, .13f, .08f, .28f),
@@ -160,25 +510,26 @@ internal static class FloraSurfaceProfiles
         "ashwire" => new(new(.122f, .16f, .204f), new(.181f, .21f, .20f), 5, .10f, .20f, .22f),
         "sootband" => new(new(.053f, .10f, .038f), new(.111f, .17f, .075f), 5, .20f, .26f, .28f),
         // Forbs
-        "starveil" => new(new(.026f, .09f, .024f), new(.022f, .077f, .02f), 0, .44f, .18f, .33f),
+        "starveil" => new(new(.026f, .09f, .024f), new(.055f, .145f, .042f), 0, .44f, .18f, .33f),
         "butterglint" => new(new(.046f, .12f, .026f), new(.039f, .102f, .022f), 0, .40f, .34f, .28f),
-        "cinderberry" => new(new(.028f, .10f, .025f), new(.024f, .085f, .021f), 0, .46f, .16f, .34f),
-        "mistviolet" => new(new(.029f, .10f, .038f), new(.025f, .085f, .032f), 0, .42f, .28f, .24f),
-        "hushclover" => new(new(.034f, .09f, .03f), new(.029f, .077f, .026f), 0, .45f, .20f, .36f),
+        "cinderberry" => new(new(.028f, .10f, .025f), new(.058f, .030f, .019f), 0, .46f, .16f, .34f),
+        "mistviolet" => new(new(.029f, .10f, .038f), new(.062f, .150f, .060f), 0, .42f, .28f, .24f),
+        "hushclover" => new(new(.034f, .09f, .03f), new(.068f, .140f, .052f), 0, .45f, .20f, .36f),
         "hallowsting" => new(new(.021f, .09f, .021f), new(.105f, .20f, .075f), 0, .48f, .26f, .24f),
-        "burlmantle" => new(new(.047f, .11f, .039f), new(.04f, .094f, .033f), 0, .38f, .24f, .22f),
+        "burlmantle" => new(new(.047f, .11f, .039f), new(.078f, .150f, .058f), 0, .38f, .24f, .22f),
         "heddlelace" => new(new(.046f, .12f, .04f), new(.039f, .102f, .034f), 0, .50f, .30f, .27f),
         "fenfoam" => new(new(.054f, .11f, .03f), new(.046f, .094f, .026f), 0, .44f, .32f, .26f),
-        "marshkettle" => new(new(.028f, .10f, .028f), new(.024f, .085f, .024f), 0, .40f, .36f, .29f),
+        "marshkettle" => new(new(.028f, .10f, .028f), new(.060f, .145f, .048f), 0, .40f, .36f, .29f),
         "widowspire" => new(new(.054f, .11f, .03f), new(.046f, .094f, .026f), 0, .46f, .28f, .25f),
         // Succulents
-        "brightknot" => new(new(.054f, .14f, .036f), new(.046f, .119f, .031f), 4, .10f, .54f, .18f),
-        "cragset" => new(new(.108f, .14f, .108f), new(.092f, .119f, .092f), 4, .12f, .48f, .16f),
+        "brightknot" => new(new(.054f, .14f, .036f), new(.240f, .052f, .024f), 4, .10f, .54f, .18f),
+        "cragset" => new(new(.108f, .14f, .108f), new(.155f, .185f, .155f), 4, .12f, .48f, .16f),
         // Aquatics
         "deepquill" => new(new(.021f, .09f, .051f), new(.061f, .16f, .092f), 4, .42f, .34f, .40f),
         "mirepocket" => new(new(.04f, .12f, .026f), new(.034f, .102f, .022f), 4, .44f, .38f, .42f),
         "pondstars" => new(new(.046f, .12f, .04f), new(.138f, .20f, .112f), 4, .38f, .32f, .36f),
-        "bogfringe" => new(new(.046f, .12f, .04f), new(.039f, .102f, .034f), 0, .40f, .16f, .35f),
+        "siltstars" => new(new(.022f, .095f, .125f), new(.055f, .145f, .165f), 3, .30f, .70f, .34f),
+        "bogfringe" => new(new(.046f, .12f, .04f), new(.082f, .165f, .062f), 0, .40f, .16f, .35f),
         "burrflag" => new(new(.054f, .11f, .03f), new(.137f, .16f, .049f), 5, .36f, .25f, .36f),
         "paddlerib" => new(new(.046f, .12f, .046f), new(.039f, .102f, .039f), 3, .44f, .36f, .33f),
         "barbarrow" => new(new(.046f, .12f, .04f), new(.039f, .102f, .034f), 3, .42f, .40f, .34f),
@@ -187,14 +538,14 @@ internal static class FloraSurfaceProfiles
         "bitterbine" => new(new(.08f, .14f, .023f), new(.068f, .119f, .02f), 3, .48f, .40f, .25f),
         "trumpetbind" => new(new(.046f, .12f, .04f), new(.039f, .102f, .034f), 0, .50f, .38f, .26f),
         // Shrubs
-        "miremyrtle" => new(new(.082f, .195f, .105f), new(.118f, .235f, .132f), 0, .46f, .30f, .34f),
+        "miremyrtle" => new(new(.082f, .195f, .105f), new(.118f, .235f, .132f), 0, .46f, .42f, .34f),
         "nutglade" => new(new(.088f, .240f, .065f), new(.135f, .275f, .095f), 0, .54f, .28f, .36f),
         "thornmantle" => new(new(.068f, .195f, .058f), new(.112f, .230f, .085f), 0, .50f, .38f, .32f),
         "greywatch" => new(new(.078f, .185f, .195f), new(.115f, .225f, .220f), 1, .28f, .24f, .28f),
         "silverfelt" => new(new(.185f, .245f, .195f), new(.215f, .270f, .225f), 0, .38f, .18f, .36f),
         // Trees
         "moonbark" => new(new(.095f, .230f, .075f), new(.138f, .260f, .105f), 0, .46f, .30f, .35f),
-        "shiverleaf" => new(new(.092f, .235f, .082f), new(.142f, .265f, .112f), 0, .48f, .34f, .36f),
+        "shiverleaf" => new(new(.092f, .235f, .082f), new(.230f, .285f, .225f), 0, .48f, .34f, .36f),
         "fenforge" => new(new(.058f, .170f, .058f), new(.102f, .215f, .088f), 0, .52f, .26f, .32f),
         "banksorrow" => new(new(.088f, .210f, .108f), new(.130f, .240f, .138f), 0, .44f, .28f, .38f),
         "mirespire" => new(new(.065f, .165f, .055f), new(.110f, .205f, .085f), 1, .26f, .22f, .30f),
@@ -204,15 +555,17 @@ internal static class FloraSurfaceProfiles
 
     // Broad pigment and cuticle patterns are separate from the shared leaf silhouette.
     // 0 plain, 3 glossy ivy (1, 2 retired),
-    // 4 fleshy bloom, 5 parallel-striate, 6 finely veined fern, 7 glaucous farina.
-    private static int LeafPattern(string id) => id switch
+    // 4 fleshy bloom, 5 parallel-striate, 6 finely veined fern, 7 glaucous farina, 8 peltate radial palmate.
+    internal static int LeafPattern(string id) => id switch
     {
+        "glasslily" or "mirrorleaf" or "rainshield" => 8,
         "clinglace" or "spiralvine" => 3,
         "fenhook" or "glassfinger" or "sunstone_rosette" or "brightknot" or "cragset" => 4,
         "mooncoin" => 7,
         "glassrush" or "ringreed" or "frosttussock" or "streamribbon" or "veilblade" or "kinkcane"
             or "plumegrass" or "quillsedge" or "cloudtuft" or "duskbristle" or "bannerreed"
-            or "ashwire" or "sootband" or "deepquill" or "mirepocket" => 5,
+            or "ashwire" or "sootband" or "mirepocket" => 5,
+        "deepquill" => 9,
         "veilfern" or "moonfern" or "silverweed"
             or "swanfrond" or "sceptrefern" or "emberbracken" or "mirrorstrap_fern" => 6,
         _ => 0,
@@ -230,7 +583,7 @@ internal static class FloraSurfaceProfiles
         // on a round blade.
         "mooncoin" => 0,
         "glassfinger" => 5,
-        "lanternbrush" or "snaptrap" => 3,
+        "lanternbrush" => 3,
         _ => 0,
     };
 
@@ -241,7 +594,7 @@ internal static class FloraSurfaceProfiles
     private static LeafScan? Scan(string id) => id switch
     {
         "glassfinger" => new("GlassfingerLeaf", new(.36f, .12f, -.15f, .06f), false,
-            new(1.12f, 1.55f, 1.55f), .82f, .58f),
+            new(1.12f, 1.55f, 1.55f), .35f, .10f),
         _ => null,
     };
 
@@ -270,9 +623,9 @@ internal static class FloraSurfaceProfiles
         "silverfelt" => ("Bark002", 2.6f, .30f, new(.30f, .25f, .21f)),
         "moonbark" => ("Bark009", 2.4f, .16f, new(.85f, .84f, .78f)),
         "shiverleaf" => ("Bark007", 2.2f, .18f, new(.62f, .64f, .56f)),
-        "fenforge" => ("Bark001", 2.7f, .38f, new(.13f, .12f, .11f)),
+        "fenforge" => ("Bark001", 2.7f, .38f, new(.22f, .20f, .18f)),
         "banksorrow" => ("Bark016", 2.5f, .32f, new(.34f, .30f, .20f)),
-        "mirespire" => ("Bark001", 2.3f, .40f, new(.22f, .13f, .09f)),
+        "mirespire" => ("Bark001", 2.3f, .40f, new(.29f, .18f, .13f)),
         "witchberry" => ("Bark012", 2.6f, .24f, new(.28f, .24f, .26f)),
         _ => (Bridge.Surfaces.Bark, 2.5f, .30f, new(.45f, .40f, .35f)),
     };

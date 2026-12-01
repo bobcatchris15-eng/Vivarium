@@ -92,8 +92,8 @@ void leaf_farina(vec2 uv, float along, float abs_across, float farina_strength, 
  float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
  vec3 powder = vec3(clamp(luma * 1.35 + 0.14, 0.10, 0.44)) * vec3(0.92, 0.99, 1.08);
  color = mix(color, powder, mask * 0.68);
- roughness = mix(roughness, clamp(0.86 + 0.10 * grain, 0.80, 0.97), mask * 0.85);
- wax_top *= (1.0 - clamp(mask * 1.15, 0.0, 0.95));
+ roughness = mix(roughness, clamp(0.88 + 0.08 * grain, 0.84, 0.97), mask * 0.92);
+ wax_top *= (1.0 - clamp(mask * 1.35, 0.0, 0.98));
 }
 // Unfurling and turgor curl offset in normalized blade length fractions: (0, y_frac, z_frac) before transform.
 vec2 leaf_unfurl_and_turgor_offset(vec2 uv, float blade_len, float maturity, float turgor, vec3 curl_params) {
@@ -107,4 +107,34 @@ vec2 leaf_unfurl_and_turgor_offset(vec2 uv, float blade_len, float maturity, flo
  float y_frac = (cup + 0.11 * unfurl * tip_curve - curl_params.z * (0.04 + 0.12 * thirst) * tip_curve) * root_pin;
  float z_frac = -(0.09 * unfurl + 0.03 * thirst) * tip_curve * root_pin;
  return clamp(vec2(y_frac, z_frac), vec2(-0.18), vec2(0.18));
+}
+// Deterministic 2x2 ShootCard / Inflorescence variant quadrant mapping without crossing quadrant seams.
+vec2 shoot_card_quadrant_uv(vec2 local_uv, float seed, bool is_2x2) {
+ vec2 clamped = clamp(local_uv, vec2(0.002), vec2(0.998));
+ if (!is_2x2) return clamped;
+ float q = min(floor(fract(seed * 7.13) * 4.0), 3.0);
+ vec2 q_off = vec2(mod(q, 2.0), floor(q * 0.5)) * 0.5;
+ return q_off + clamped * 0.5;
+}
+// High-frequency shoot-card UV flutter from packed phase (floor * 15) and radial flex (fract * 15).
+vec2 shoot_card_flutter_uv(vec2 uv, float flutter_packed, float t, float wind_str, float seed) {
+ float packed = clamp(flutter_packed, 0.0, 1.0) * 15.0;
+ float leaf_phase = floor(packed) * 1.73 + seed * 6.283;
+ float radial_flex = fract(packed) * smoothstep(0.05, 0.95, uv.x);
+ float amp = 0.006 * clamp(wind_str, 0.0, 2.0) * radial_flex;
+ vec2 ripple = vec2(
+  sin(t * 3.7 + leaf_phase + uv.y * 5.0),
+  cos(t * 4.3 + leaf_phase * 1.3 + uv.x * 4.0)
+ ) * amp;
+ return clamp(uv + ripple, vec2(0.002), vec2(0.998));
+}
+// Shoot-card emergence cutout and juvenile margin flush; maturity <= 0.005 uses static preview fallback.
+float shoot_card_growth_alpha(float alpha, float tau_grow, float maturity, vec2 uv, out float juvenile_edge) {
+ if (maturity <= 0.005) {
+  juvenile_edge = 0.0;
+  return alpha;
+ }
+ float cut = smoothstep(tau_grow - 0.04, tau_grow + 0.04, maturity);
+ juvenile_edge = clamp(1.0 - max(maturity - tau_grow, 0.0) / 0.12, 0.0, 1.0) * cut;
+ return alpha * cut;
 }

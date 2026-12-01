@@ -116,7 +116,7 @@ public static partial class HerbGraphSpecies
             double sin = Math.Max(0, Math.Sin(Math.PI*t));
             return id switch
             {
-                "barbarrow" => .45 * Math.Pow(1-t,.85),
+                "barbarrow" => .38 * Math.Pow(1-t,.80),
                 "paddlerib" or "burlmantle" => Math.Pow(sin,.55) * (.65+.65*t),
                 "coinrunner" or "mooncoin" or "bogfringe" or "hushclover" => Math.Pow(sin,.43),
                 "cinderberry" or "trifold" => Math.Pow(sin,.65) * (.7+.5*t),
@@ -137,11 +137,12 @@ public static partial class HerbGraphSpecies
             var green = s.Id == "fencomb" ? PlantShapes.Srgb(.78,.67,.32)
                 : s.Id == "deepquill" ? PlantShapes.Srgb(.29,.67,.56)
                 : s.Id == "fenbead" ? PlantShapes.Srgb(.43,.72,.32)
-                : s.Id == "sunstone_rosette" ? PlantShapes.Srgb(.36,.48,.38)
-                : s.Id == "cragset" ? PlantShapes.Srgb(.42,.56,.48)
+                : s.Id == "sunstone_rosette" ? PlantShapes.Srgb(.42,.48,.38)
+                : s.Id == "cragset" ? PlantShapes.Srgb(.43,.52,.45)
                 : PlantShapes.Srgb(.22,.43,.20);
-            var backCol = s.Id == "sunstone_rosette" ? PlantShapes.Srgb(.74,.30,.24)
-                : s.Id == "cragset" ? PlantShapes.Srgb(.52,.58,.44)
+            var backCol = s.Id == "sunstone_rosette" ? PlantShapes.Srgb(.72,.36,.24)
+                : s.Id == "cragset" ? PlantShapes.Srgb(.52,.54,.44)
+                : s.Id == "barbarrow" ? PlantShapes.Srgb(.44,.30,.18)
                 : PlantShapes.Srgb(.32,.46,.25);
             bool blade = s.Form == "grass" || (s.Form == "whorl" && s.Width < .05);
             // Cross curl is expressed in leaf lengths, so slender blades need a much
@@ -152,11 +153,15 @@ public static partial class HerbGraphSpecies
             ushort leaf = b.AddShape(new OrganShape { Name=s.Id+"_leaf", Type=OrganType.Leaf,
                 SurfaceForm=succulentRosette ? OrganSurfaceForm.SucculentBlade : OrganSurfaceForm.Lamina,
                 WidthProfile=PlantShapes.Profile(t => LeafWidth(s.Id, t, blade), 17), MidribCurl=midribCurl, CrossCurl=crossCurl,
-                BasalLobeLength=s.Id=="barbarrow" ? .42f : 0f,
+                BasalLobeLength=s.Id=="barbarrow" ? .56f : 0f,
+                TipNotchDepth=s.Id=="trifold" ? .16f : 0f,
+                TipNotchWidth=s.Id=="trifold" ? .25f : 0f,
                 Serration=s.Id is "hallowsting" or "blackneedle" or "cinderberry" ? .16f : 0f,
                 SerrationFreq=s.Id=="blackneedle" ? 5f : 9f,
                 EdgeWave=s.Id=="bogfringe" ? .18f : s.Id is "burlmantle" or "tankbloom" ? .025f : .008f, EdgeWaveFreq=s.Id=="bogfringe" ? 7f : 3f,
-                ColorAdaxial=green, ColorAbaxial=backCol, Thickness=succulentRosette ? .005f : .0006f, Roughness=LeafRough(s.Id)});
+                Wax=succulentRosette ? .58f : s.Id=="barbarrow" ? .35f : 0f,
+                ColorAdaxial=green, ColorAbaxial=backCol, Thickness=succulentRosette ? .005f : .0006f,
+                Roughness=succulentRosette ? .48f : LeafRough(s.Id)});
             bool starBloom = s.Bloom >= 4;
             ushort petal = b.AddShape(new OrganShape { Name=s.Id+"_flower", Type=OrganType.Flower,
                 SurfaceForm=starBloom ? OrganSurfaceForm.Star : OrganSurfaceForm.Cup,
@@ -169,7 +174,7 @@ public static partial class HerbGraphSpecies
             ushort pad = b.AddShape(new OrganShape { Name=s.Id+"_floating_pad", Type=OrganType.Leaf,
                 SurfaceForm=OrganSurfaceForm.Disc, WidthProfile=PlantShapes.Profile(t => .5*Math.Sin(Math.PI*t)),
                 RadialAsymmetry=s.Id=="glasslily" ? .14f : s.Id=="mirrorleaf" ? .085f : 0f,
-                ColorAdaxial=PlantShapes.Srgb(.19,.38,.20), ColorAbaxial=PlantShapes.Srgb(.31,.31,.17), Wax=.65f, Roughness=s.Id=="glasslily" ? .32f : s.Id=="mirrorleaf" ? .38f : .35f });
+                ColorAdaxial=PlantShapes.Srgb(.19,.38,.20), ColorAbaxial=PlantShapes.Srgb(.31,.31,.17), Wax=.75f, Roughness=s.Id=="glasslily" ? .16f : s.Id=="mirrorleaf" ? .18f : .35f });
             ushort pitcher = b.AddShape(new OrganShape { Name=s.Id+"_pitcher", Type=OrganType.Flower,
                 SurfaceForm=OrganSurfaceForm.Cup, WidthProfile=PlantShapes.Profile(t => .12+.38*Math.Pow(t,.7)),
                 RimCurl=.25f, ShellThickness=.025f, ColorAdaxial=PlantShapes.Srgb(0.38,0.48,0.191),
@@ -190,12 +195,16 @@ public static partial class HerbGraphSpecies
             ushort pale = b.AddShape(new OrganShape { Name=s.Id+"_pale", Type=OrganType.Flower, SurfaceForm=OrganSurfaceForm.Cup,
                 WidthProfile=PlantShapes.Profile(t => .18+.32*Math.Sin(Math.PI*t*.5)), ShellThickness=.015f,
                 ColorAdaxial=PlantShapes.Srgb(.95,.94,.89), ColorAbaxial=PlantShapes.Srgb(.82,.82,.77), Roughness=.56f });
-            ushort scarlet = b.AddShape(new OrganShape { Name=s.Id+"_bract", Type=s.Id=="tankbloom" ? OrganType.Flower : OrganType.Leaf, SurfaceForm=OrganSurfaceForm.Lamina,
-                WidthProfile=PlantShapes.Profile(t => Math.Pow(Math.Sin(Math.PI*t),.8)), CrossCurl=.025f,
-                ColorAdaxial=PlantShapes.Srgb(s.Id=="tankbloom" ? 1.0 : .78,s.Id=="tankbloom" ? .012 : .08,s.Id=="tankbloom" ? .025 : .14), ColorAbaxial=PlantShapes.Srgb(s.Id=="tankbloom" ? .82 : .53,.01,.025), Roughness=s.Id=="tankbloom" ? .55f : .66f });
+            ushort scarlet = b.AddShape(new OrganShape { Name=s.Id+"_bract", Type=s.Id=="tankbloom" ? OrganType.Flower : OrganType.Leaf,
+                SurfaceForm=OrganSurfaceForm.Lamina,
+                WidthProfile=PlantShapes.Profile(t => s.Id=="tankbloom" ? Math.Pow(Math.Sin(Math.PI*t),.65)*(1.15-.35*t) : Math.Pow(Math.Sin(Math.PI*t),.8), 17),
+                MidribCurl=s.Id=="tankbloom" ? .24f : .10f, CrossCurl=s.Id=="tankbloom" ? .14f : .025f,
+                Thickness=s.Id=="tankbloom" ? .0012f : .0006f,
+                ColorAdaxial=PlantShapes.Srgb(s.Id=="tankbloom" ? .94 : .78,s.Id=="tankbloom" ? .09 : .08,s.Id=="tankbloom" ? .12 : .14), ColorAbaxial=PlantShapes.Srgb(s.Id=="tankbloom" ? .76 : .53,.04,.06), Roughness=s.Id=="tankbloom" ? .42f : .66f });
             ushort berry = b.AddShape(new OrganShape { Name=s.Id+"_fruit", Type=OrganType.Fruit, SurfaceForm=OrganSurfaceForm.Revolved,
                 WidthProfile=PlantShapes.Profile(t => .5*Math.Pow(Math.Sin(Math.PI*t),.7)),
-                ColorAdaxial=PlantShapes.Srgb(0.88,0.257,0.203), ColorAbaxial=PlantShapes.Srgb(0.65,0.169,0.145), Roughness=s.Id=="cinderberry" ? .22f : .26f });
+                RadialPitDepth=s.Id=="cinderberry" ? .20f : 0f,
+                ColorAdaxial=PlantShapes.Srgb(0.90,0.22,0.16), ColorAbaxial=PlantShapes.Srgb(0.65,0.14,0.12), Roughness=s.Id=="cinderberry" ? .20f : .26f });
             ushort lantern = b.AddShape(new OrganShape { Name=s.Id+"_lantern", Type=OrganType.Flower, SurfaceForm=OrganSurfaceForm.Revolved,
                 WidthProfile=PlantShapes.Profile(t => .5*Math.Pow(Math.Sin(Math.PI*t),.8)),
                 ColorAdaxial=PlantShapes.Srgb(.75,.98,.76), ColorAbaxial=PlantShapes.Srgb(.48,.76,.51), Roughness=.72f });
@@ -214,47 +223,60 @@ public static partial class HerbGraphSpecies
                     or "glasslily" or "mirrorleaf" or "bogfringe" or "brooklace" or "cinderberry" or "coinrunner"
                     or "glassfinger" or "siltstars" or "trifold"
                     or "hushclover" or "starveil" or "marshkettle" or "mistviolet" or "prismstar" or "tidebell"
-                    or "marrowbloom" or "blue_sundew" or "brightknot" or "cragset" or "sunstone_rosette")
+                    or "marrowbloom" or "blue_sundew" or "brightknot" or "cragset" or "sunstone_rosette" or "pondstars")
                     b[crown].Flags |= OrganFlags.Hidden;
                 return;
             }
             if(s.Id=="barbarrow")
             {
-                // A small open crown of individual long-petioled sagittate leaves.
-                // The blade and its two backward lobes are one connected lamina.
-                const int leaves=9;
+                // Open crown of long-petioled sagittate blades anchored cleanly at the basal sinus.
+                const int leaves=10;
                 for(int i=0;i<leaves;i++)
                 {
                     double a=rotation+i*Math.Tau/leaves+b.Range(-.14,.14);
                     var radial=PlantMath.Horizontal(a);
                     var lateral=PlantMath.Horizontal(a+Math.PI/2);
-                    int stalk=b.AddAxis(crown,1,Vec3.Up+radial*b.Range(.16,.58),
-                        h*b.Range(.28,.68),radial*b.Range(-.16,.30)+lateral*b.Range(-.22,.22),
-                        r*.007,r*.0025,1,Tissue.Green,.02,.26);
-                    b.AddFlat(stalk,1,Vec3.Up*b.Range(.7,1.0)+radial*b.Range(.5,.85),
-                        h*b.Range(.25,.34),r*b.Range(.22,.29),.0005,OrganType.Leaf,leaf,2,.07,.22);
+                    int stalk=b.AddAxis(crown,1,Vec3.Up+radial*b.Range(.12,.38),
+                        h*b.Range(.30,.68),radial*b.Range(-.10,.22)+lateral*b.Range(-.18,.18),
+                        r*.0075,r*.0028,1,Tissue.Green,.02,.26);
+                    var bladeDir=PlantMath.SafeNormal(radial*b.Range(.82,1.10)+Vec3.Up*b.Range(.32,.62),radial);
+                    int arrowBlade=b.AddFlat(stalk,1,bladeDir,
+                        h*b.Range(.24,.33),r*b.Range(.22,.28),.0006,OrganType.Leaf,leaf,2,.07,.22);
+                    // Seat the basal sinus cleanly onto the petiole tip without skewering the lamina.
+                    var tip=b[stalk].P1;
+                    b[arrowBlade].P0=tip+bladeDir*(r*.004);
+                    b[arrowBlade].P1=b[arrowBlade].P0+bladeDir*(h*b.Range(.24,.33));
                 }
-                // Each blossom has three discrete white petals around a small gold centre.
-                ushort whitePetal=b.AddShape(new OrganShape { Name=s.Id+"_white_petal", Type=OrganType.Flower,
-                    SurfaceForm=OrganSurfaceForm.Lamina,
-                    WidthProfile=PlantShapes.Profile(t => Math.Pow(Math.Sin(Math.PI*t),.65),17),
-                    MidribCurl=.08f, CrossCurl=.025f,
-                    ColorAdaxial=PlantShapes.Srgb(.97,.97,.93), ColorAbaxial=PlantShapes.Srgb(.86,.88,.80), Thickness=.0004f, Roughness=.62f });
-                ushort flowerCenter=b.AddShape(new OrganShape { Name=s.Id+"_flower_center", Type=OrganType.Flower,
-                    SurfaceForm=OrganSurfaceForm.Revolved, WidthProfile=PlantShapes.Profile(t => .5*Math.Sin(Math.PI*t)),
-                    ColorAdaxial=PlantShapes.Srgb(0.88,0.722,0.266), ColorAbaxial=PlantShapes.Srgb(0.72,0.591,0.204), Roughness=.70f });
-                int scape=b.AddAxis(crown,1,Vec3.Up,h*.86,Vec3.Up*.02,r*.008,r*.002,1,Tissue.Green,.25,.35);
-                for(int tier=0;tier<3;tier++) for(int k=0;k<3;k++)
+                // Whorled 3D white bract florets along an emergent spike (no paper ClusterHeadCard).
+                ushort whorlFloret=b.AddShape(new OrganShape { Name=s.Id+"_whorl_floret", Type=OrganType.Flower,
+                    SurfaceForm=OrganSurfaceForm.Cup,
+                    WidthProfile=PlantShapes.Profile(t => .14+.36*Math.Sin(Math.PI*t*.5)),
+                    LobeCount=3, LobeDepth=.58f, RimCurl=.32f, ShellThickness=.010f,
+                    ColorAdaxial=PlantShapes.Srgb(.97,.97,.94), ColorAbaxial=PlantShapes.Srgb(.86,.89,.82), Roughness=.42f });
+                ushort floretEye=b.AddShape(new OrganShape { Name=s.Id+"_floret_eye", Type=OrganType.Flower,
+                    SurfaceForm=OrganSurfaceForm.Revolved,
+                    WidthProfile=PlantShapes.Profile(t => .5*Math.Pow(Math.Sin(Math.PI*t),.6)),
+                    ColorAdaxial=PlantShapes.Srgb(.24,.06,.22), ColorAbaxial=PlantShapes.Srgb(.14,.03,.14), Roughness=.35f });
+                ushort whorlBract=b.AddShape(new OrganShape { Name=s.Id+"_whorl_bract", Type=OrganType.Leaf,
+                    SurfaceForm=OrganSurfaceForm.Lamina, WidthProfile=PlantShapes.Profile(t => Math.Pow(Math.Sin(Math.PI*t),.65)*(1.1-.4*t)),
+                    MidribCurl=.18f, CrossCurl=.04f, ColorAdaxial=PlantShapes.Srgb(.30,.48,.24), ColorAbaxial=PlantShapes.Srgb(.38,.52,.28),
+                    Thickness=.0005f, Roughness=.52f });
+                int scape=b.AddAxis(crown,1,Vec3.Up+PlantMath.Horizontal(rotation+.4)*.06,h*.88,PlantMath.Horizontal(rotation+.4)*.10,r*.0085,r*.0025,1,Tissue.Green,.25,.35);
+                for(int tier=0;tier<4;tier++)
                 {
-                    double a=rotation+k*Math.Tau/3+tier*.45+b.Range(-.32,.32);
-                    var radial=PlantMath.Horizontal(a);
-                    int ped=b.AddAxis(scape,Math.Clamp(.66+tier*.15+b.Range(-.075,.075),.58,.98),radial+Vec3.Up*b.Range(.25,.6),r*b.Range(.09,.17),radial*b.Range(-.18,.24),
-                        r*.002,r*.0007,2,Tissue.Green,.55,.2);
-                    b.AddFlat(ped,1,Vec3.Up,h*.016,r*.013,.0004,OrganType.Flower,flowerCenter,3,.65,.16);
-                    for(int q=0;q<3;q++)
+                    double tierT=Math.Clamp(.54+tier*.14,.50,.97);
+                    for(int k=0;k<3;k++)
                     {
-                        var ray=PlantMath.Horizontal(a+q*Math.Tau/3)+Vec3.Up*.18;
-                        b.AddFlat(ped,1,ray,h*.055,r*.035,.0004,OrganType.Flower,whitePetal,3,.65,.16);
+                        double a=rotation+k*Math.Tau/3+tier*.52+b.Range(-.22,.22);
+                        var radial=PlantMath.Horizontal(a);
+                        b.AddFlat(scape,tierT,radial*.9+Vec3.Up*.45,h*.032,r*.018,.0004,OrganType.Leaf,whorlBract,2,.45+tier*.05,.18);
+                        int ped=b.AddAxis(scape,tierT,radial+Vec3.Up*b.Range(.28,.55),r*b.Range(.06,.12),radial*.12,
+                            r*.0022,r*.0010,2,Tissue.Green,.52,.2);
+                        var fDir=PlantMath.SafeNormal(radial*.65+Vec3.Up*.75,Vec3.Up);
+                        int fl=b.AddFlat(ped,1,fDir,h*.048,r*.045,.0005,OrganType.Flower,whorlFloret,3,.65,.16);
+                        int eye=b.AddFlat(ped,1,fDir,h*.018,r*.016,.0005,OrganType.Flower,floretEye,4,.68,.15);
+                        b[eye].P0=b[fl].P0+fDir*(h*.012);
+                        b[eye].P1=b[eye].P0+fDir*(h*.018);
                     }
                 }
                 return;
@@ -340,8 +362,8 @@ public static partial class HerbGraphSpecies
             {
                 ushort hood=b.AddShape(new OrganShape { Name=s.Id+"_hood", Type=OrganType.Leaf,
                     SurfaceForm=OrganSurfaceForm.Lamina, WidthProfile=PlantShapes.Profile(t => Math.Pow(Math.Sin(Math.PI*t),.6)),
-                    MidribCurl=.18f, CrossCurl=.025f, ColorAdaxial=PlantShapes.Srgb(0.67,0.268,0.249),
-                    ColorAbaxial=PlantShapes.Srgb(.85,.72,.57), Thickness=.0006f, Roughness=.45f });
+                    MidribCurl=.24f, CrossCurl=.04f, EdgeWave=.08f, EdgeWaveFreq=4f, ColorAdaxial=PlantShapes.Srgb(0.67,0.268,0.249),
+                    ColorAbaxial=PlantShapes.Srgb(.82,.70,.54), Thickness=.0005f, Roughness=.38f, Transmission=.22f });
                 ushort redFlower=b.AddShape(new OrganShape { Name=s.Id+"_red_flower", Type=OrganType.Flower,
                     SurfaceForm=OrganSurfaceForm.Cup, WidthProfile=PlantShapes.Profile(t => .16+.34*t), RimCurl=.18f,
                     ColorAdaxial=PlantShapes.Srgb(0.72,0.204,0.256), ColorAbaxial=PlantShapes.Srgb(0.48,0.136,0.179), Roughness=.60f });
@@ -356,12 +378,13 @@ public static partial class HerbGraphSpecies
                     // Shape meshes are cached by species/shape slot, so their aspect
                     // stays stable across individuals; age, curvature and flare vary per pitcher.
                     double length=h*(.43+.19*((i*3)%7)/6.0),width=r*(.11+.05*((i*5)%7)/6.0);
-                    double curl=.40+.16*((i*2)%7)/6.0,rim=.24+.16*((i*4)%7)/6.0;
+                    double curl=.40+.16*((i*2)%7)/6.0,rim=.30+.16*((i*4)%7)/6.0;
                     double bell=.34+.12*((i*5)%7)/6.0,bellT=.18+.08*((i*3)%7)/6.0,tip=.14+.08*((i*2)%7)/6.0;
                     ushort vessel=b.AddShape(new OrganShape {Name=s.Id+"_curved_vessel_"+i,Type=OrganType.Flower,
                         SurfaceForm=OrganSurfaceForm.Cup,WidthProfile=PlantShapes.Profile(t=>.10+bell*Math.Exp(-Math.Pow((t-bellT)/.18,2))+tip*Math.Pow(t,3)),
-                        MidribCurl=(float)curl,LengthToWidth=(float)(length/(2*width)),RimCurl=(float)rim,ShellThickness=.025f,
-                        ColorAdaxial=PlantShapes.Srgb(.84,.78,.62),ColorAbaxial=PlantShapes.Srgb(0.57,0.209,0.218), Roughness=.40f});
+                        MidribCurl=(float)curl,LengthToWidth=(float)(length/(2*width)),RimCurl=(float)rim,ShellThickness=.015f,
+                        RadialAsymmetry=.10f+.04f*(i%3),
+                        ColorAdaxial=PlantShapes.Srgb(.76,.74,.52),ColorAbaxial=PlantShapes.Srgb(0.56,0.18,0.19), Roughness=.30f, Transmission=.32f});
                     int body=b.AddFlat(stalk,1,Vec3.Up+d*b.Range(.25,.5),length,width,.001,OrganType.Flower,vessel,2,.2,.4);
                     var organ=b[body];var forward=PlantMath.SafeNormal(organ.P1-organ.P0,Vec3.Up);
                     var up=PlantMath.SafeNormal(organ.Up-forward*organ.Up.Dot(forward),PlantMath.Perpendicular(forward));
@@ -369,18 +392,18 @@ public static partial class HerbGraphSpecies
                     var mouth=organ.P0+forward*(length*Math.Sin(angle)/curl)-up*(length*(1-Math.Cos(angle))/curl);
                     var rimSide=up*Math.Cos(angle)+forward*Math.Sin(angle);
                     var mouthAxis=forward*Math.Cos(angle)-up*Math.Sin(angle);
-                    int hoodStem=b.AddAxis(stalk,1,mouthAxis,h*.006,-rimSide*.25,r*.008,r*.005,2,Tissue.Green,.48,.15,OrganFlags.Basal);
-                    // Anchor the hood hinge inside the dorsal rim wall of the bell-profiled pitcher.
-                    double rimRadius=width*((.10+tip)/(.10+bell))*.88;
-                    double neckLen=h*.006;
-                    b[hoodStem].P0=mouth+rimSide*rimRadius-mouthAxis*(h*.003);
+                    int hoodStem=b.AddAxis(stalk,1,mouthAxis,h*.008,-rimSide*.25,r*.007,r*.004,2,Tissue.Green,.48,.15,OrganFlags.Hidden|OrganFlags.Basal);
+                    // Anchor the hood hinge at the dorsal peristome wall apex, pitching outward and upward (+35..45 deg) over the open mouth.
+                    double rimRadius=width*((.10+tip)/(.10+bell))*1.04;
+                    double neckLen=h*.008;
+                    b[hoodStem].P0=mouth+rimSide*rimRadius+mouthAxis*(h*.002);
                     b[hoodStem].T0=mouthAxis*neckLen;
-                    b[hoodStem].T1=PlantMath.SafeNormal(mouthAxis*.75-rimSide*.65,mouthAxis)*neckLen;
+                    b[hoodStem].T1=PlantMath.SafeNormal(mouthAxis*.70-rimSide*.70,mouthAxis)*neckLen;
                     b[hoodStem].P1=b[hoodStem].P0+(b[hoodStem].T0+b[hoodStem].T1)*.5;
-                    int lid=b.AddFlat(hoodStem,1,-rimSide*.88+mouthAxis*.22,width*1.45,width*.58,.0006,OrganType.Leaf,hood,3,.55,.16);
-                    b[lid].P0=b[hoodStem].P1;
-                    b[lid].P1=b[lid].P0+b[lid].T0*(width*1.45);
-                    b[lid].Up=mouthAxis;
+                    int lid=b.AddFlat(hoodStem,1,-rimSide*.72+mouthAxis*.68,width*1.48,width*.62,.0010,OrganType.Leaf,hood,3,.55,.16);
+                    b[lid].P0=b[hoodStem].P0;
+                    b[lid].P1=b[lid].P0+b[lid].T0*(width*1.48);
+                    b[lid].Up=PlantMath.SafeNormal(mouthAxis*.72+rimSide*.68,mouthAxis);
                 }
                 // Thick, gently curved flower stem: two welded segments with bark
                 // nodes and alternating scale bracts, ending in a nodding layered bloom.
@@ -394,12 +417,12 @@ public static partial class HerbGraphSpecies
                     ColorAbaxial=PlantShapes.Srgb(0.62,0.311,0.234), Thickness=.0006f, Roughness=.70f });
                 ushort bloomPetal=b.AddShape(new OrganShape { Name=s.Id+"_petal", Type=OrganType.Flower,
                     SurfaceForm=OrganSurfaceForm.Lamina, WidthProfile=PlantShapes.Profile(t => Math.Pow(Math.Sin(Math.PI*Math.Pow(t,.7)),.55)),
-                    MidribCurl=.40f, CrossCurl=.07f, EdgeWave=.04f, ColorAdaxial=PlantShapes.Srgb(0.82,0.234,0.286),
-                    ColorAbaxial=PlantShapes.Srgb(0.6,0.17,0.222), Thickness=.0005f, Roughness=.60f });
+                    MidribCurl=.32f, CrossCurl=.12f, EdgeWave=.08f, EdgeWaveFreq=4f, ColorAdaxial=PlantShapes.Srgb(0.82,0.234,0.286),
+                    ColorAbaxial=PlantShapes.Srgb(0.6,0.17,0.222), Thickness=.0006f, Roughness=.48f });
                 ushort innerPetal=b.AddShape(new OrganShape { Name=s.Id+"_inner_petal", Type=OrganType.Flower,
                     SurfaceForm=OrganSurfaceForm.Lamina, WidthProfile=PlantShapes.Profile(t => Math.Pow(Math.Sin(Math.PI*Math.Pow(t,.6)),.7)),
-                    MidribCurl=.55f, CrossCurl=.09f, ColorAdaxial=PlantShapes.Srgb(.93,.55,.46),
-                    ColorAbaxial=PlantShapes.Srgb(0.86,0.347,0.337), Thickness=.0004f, Roughness=.58f });
+                    MidribCurl=.45f, CrossCurl=.14f, EdgeWave=.06f, EdgeWaveFreq=4f, ColorAdaxial=PlantShapes.Srgb(.93,.55,.46),
+                    ColorAbaxial=PlantShapes.Srgb(0.86,0.347,0.337), Thickness=.0005f, Roughness=.46f });
                 ushort anther=b.AddShape(new OrganShape { Name=s.Id+"_anther", Type=OrganType.Flower,
                     SurfaceForm=OrganSurfaceForm.Revolved, WidthProfile=PlantShapes.Profile(t => .5*Math.Pow(Math.Sin(Math.PI*t),.6)),
                     ColorAdaxial=PlantShapes.Srgb(0.95,0.799,0.3), ColorAbaxial=PlantShapes.Srgb(0.8,0.612,0.22), Roughness=.78f });
@@ -498,7 +521,7 @@ public static partial class HerbGraphSpecies
                 ushort bead=b.AddShape(new OrganShape { Name="fenbead_fleshy_leaf", Type=OrganType.Leaf,
                     SurfaceForm=OrganSurfaceForm.Revolved,
                     WidthProfile=PlantShapes.Profile(t => .5*Math.Pow(Math.Sin(Math.PI*t),.65)),
-                    ColorAdaxial=green, ColorAbaxial=PlantShapes.Srgb(.35,.62,.25), Roughness=.44f });
+                    ColorAdaxial=green, ColorAbaxial=PlantShapes.Srgb(.35,.62,.25), Wax=.65f, Roughness=.18f, Transmission=.45f });
                 for(int i=0;i<12;i++)
                 {
                     double a=rotation+Math.Tau*(i+b.Range(-.3,.3))/12;

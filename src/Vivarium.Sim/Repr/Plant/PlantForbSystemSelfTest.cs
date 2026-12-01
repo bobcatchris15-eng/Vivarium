@@ -82,6 +82,50 @@ public sealed class PlantForbSystemSelfTest : IReprSelfTest
                 return $"{id}: basal bounds min Y {plant.LocalBounds.Min.Y:F4} exceeds ground-contact bound";
         }
 
+        // 4. All 5 3D-folded card forms decimate monotonically across LODs 0/1/2 with valid normals, and baked atlases exist.
+        foreach (var form in new[]
+        {
+            OrganSurfaceForm.ShootCard,
+            OrganSurfaceForm.FrondCard,
+            OrganSurfaceForm.RosetteTierCard,
+            OrganSurfaceForm.TussockWedgeCard,
+            OrganSurfaceForm.ClusterHeadCard,
+        })
+        {
+            var shape = new OrganShape
+            {
+                Name = $"test_{form}",
+                Type = form == OrganSurfaceForm.ClusterHeadCard ? OrganType.Flower : OrganType.Leaf,
+                SurfaceForm = form,
+                MidribCurl = 0.18f,
+                CrossCurl = 0.08f,
+                Roughness = 0.52f,
+            };
+            int lastTris = int.MaxValue;
+            foreach (int detail in new[] { 0, 1, 2 })
+            {
+                var mesh = PlantCompiler.BuildShapeMesh(shape, detail);
+                if (mesh.TriangleCount == 0 || mesh.TriangleCount >= lastTris)
+                    return $"Card form {form} LOD {detail} triangle count {mesh.TriangleCount} not monotonically decreasing";
+                lastTris = mesh.TriangleCount;
+                for (int v = 0; v < mesh.VertexCount; v++)
+                {
+                    if (!mesh.Position(v).IsFinite || !mesh.NormalAt(v).IsFinite || mesh.NormalAt(v).LengthSq < 0.25)
+                        return $"invalid vertex/normal in {form} LOD {detail}";
+                }
+            }
+        }
+
+        string texturesDir = Path.Combine(Path.GetDirectoryName(contentRoot)!, "Textures", "ShootCards");
+        foreach (string id in new[] { "hollowcrown", "glowbriar", "butterglint", "plumegrass", "emberbracken", "deepquill" })
+        {
+            foreach (string map in new[] { "albedo_alpha.png", "normal_rough.png", "optics_growth.png" })
+            {
+                if (!File.Exists(Path.Combine(texturesDir, id, map)))
+                    return $"missing baked ShootCards texture '{id}/{map}' under {texturesDir}";
+            }
+        }
+
         return null;
     }
 

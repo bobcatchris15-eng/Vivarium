@@ -4,7 +4,7 @@
   "medium": "terrestrial",
   "guild": "terrestrial_grazer_detritivore",
   "role": "Fast litter-dwelling detritivore of cool sheltered ground.",
-  "description": "A pale flattened runner with three long sensory tail filaments that slips through shaded litter and under woody debris.",
+  "description": "A pale moonstone-scaled runner with five long opalescent plume-filaments that glides through shaded litter and under woody debris.",
   "habitat": {
     "moisture": {
       "optimum": 0.3,
@@ -86,14 +86,14 @@
   "visual": {
     "model": "silverfish",
     "baseColor": [
-      0.62,
-      0.64,
-      0.68
+      0.72,
+      0.74,
+      0.78
     ],
     "ornamentColor": [
-      0.4,
-      0.38,
-      0.36
+      0.84,
+      0.88,
+      0.94
     ],
     "animation": {
       "family": "walk",

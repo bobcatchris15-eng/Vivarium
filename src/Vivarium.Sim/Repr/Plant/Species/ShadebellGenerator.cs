@@ -35,6 +35,7 @@ public sealed class ShadebellGenerator : PlanGenerator
         ushort leaf = b.AddShape(new OrganShape
         {
             Name = "shadebell_leaf", Type = OrganType.Leaf,
+            SurfaceForm = OrganSurfaceForm.ShootCard,
             WidthProfile = PlantShapes.Profile(t => 0.5 * Math.Pow(Math.Max(0, Math.Sin(Math.PI * Math.Pow(t, 0.68))), 0.62) * (1 - 0.12 * t)),
             LengthToWidth = 1.15f, MidribCurl = 0.10f, CrossCurl = 0.12f, Twist = 0.05f,
             EdgeWave = 0.03f, EdgeWaveFreq = 2.5f, Serration = 0f,
@@ -45,9 +46,21 @@ public sealed class ShadebellGenerator : PlanGenerator
         ushort bell = b.AddShape(new OrganShape
         {
             Name = "shadebell_bell", Type = OrganType.Flower,
+            SurfaceForm = OrganSurfaceForm.Cup,
+            WidthProfile = PlantShapes.Profile(t => 0.16 + 0.34 * Math.Pow(t, 0.62)),
+            LobeCount = 6, LobeDepth = 0.18f, RimCurl = 0.22f,
             LengthToWidth = 1.2f, Thickness = 0.0005f,
-            ColorAdaxial = PlantShapes.Srgb(0.92, 0.89, 0.80), ColorAbaxial = PlantShapes.Srgb(0.85, 0.48, 0.44),
-            Transmission = 0.45f, Roughness = 0.5f,
+            ColorAdaxial = PlantShapes.Srgb(0.92, 0.89, 0.80), ColorAbaxial = PlantShapes.Srgb(0.80, 0.72, 0.62),
+            Transmission = 0.45f, Roughness = 0.48f,
+        });
+        ushort calyx = b.AddShape(new OrganShape
+        {
+            Name = "shadebell_calyx", Type = OrganType.Fruit,
+            SurfaceForm = OrganSurfaceForm.Cup,
+            WidthProfile = PlantShapes.Profile(t => 0.18 + 0.32 * Math.Pow(t, 0.55)),
+            LobeCount = 5, LobeDepth = 0.26f, RimCurl = 0.16f,
+            ColorAdaxial = PlantShapes.Srgb(0.20, 0.34, 0.18), ColorAbaxial = PlantShapes.Srgb(0.15, 0.26, 0.13),
+            Roughness = 0.55f,
         });
 
         double rotation = b.Range(0, Math.Tau);
@@ -89,15 +102,16 @@ public sealed class ShadebellGenerator : PlanGenerator
                 foot.AxisGnarling = b.Range(0.12, 0.26);
             }
             AddWhorl(b, leaf, upper, 0.98, az, 6, 1.0, form.LeafLengthMin, form.LeafLengthMax);
-            for (int tier = 0; tier < 3; tier++)
+            for (int tier = 0; tier < 4; tier++)
             {
                 int host = tier == 0 ? lower : upper;
-                double t = (tier == 0 ? 0.55 : tier == 1 ? 0.28 : 0.72) + b.Range(-0.055, 0.055);
-                double branchAz = az + (tier % 2 == 0 ? 0.95 : -0.95) + b.Range(-0.18, 0.18);
+                double t = (tier == 0 ? 0.58 : tier == 1 ? 0.22 : tier == 2 ? 0.54 : 0.82) + b.Range(-0.05, 0.05);
+                double branchAz = az + (tier % 2 == 0 ? 0.95 : -0.95) + b.Range(-0.24, 0.24);
                 var outward = PlantMath.Horizontal(branchAz);
                 var lateral = PlantMath.Horizontal(branchAz + Math.PI / 2);
-                int fork = b.AddAxis(host, t, outward + up * 0.3, form.LowerForkLength * b.Range(0.62, 0.76),
-                    lateral * b.Range(-0.2, 0.2) + up * -0.12, 0.016, 0.006, 2, Tissue.Wood, 0.03 * b.Draw(), 0.18);
+                double tierPitch = b.Range(0.18, 0.52);
+                int fork = b.AddAxis(host, t, outward + up * tierPitch, form.LowerForkLength * b.Range(0.58, 0.78),
+                    lateral * b.Range(-0.25, 0.25) + up * b.Range(-0.32, -0.08), 0.016, 0.0055, 2, Tissue.Wood, 0.03 * b.Draw(), 0.18);
                 // Embed the fork into its parent and ease it along the local tangent.
                 // Its tip remains in place; the overlapping surfaces are not a mesh union.
                 var branch = b[fork];
@@ -107,36 +121,51 @@ public sealed class ShadebellGenerator : PlanGenerator
                 var axis = b.TangentAt(host, t);
                 branch.T0 = PlantMath.SafeNormal(axis * .65 + branch.T0.Normalized() * .75, axis) * branch.T0.Length;
                 for (int wh = 0; wh < 3; wh++)
-                    AddWhorl(b, leaf, fork, 0.48 + wh * 0.23 + b.Range(-.09,.09), branchAz + wh * 1.3, 5, 0.95,
+                    AddWhorl(b, leaf, fork, 0.42 + wh * 0.26 + b.Range(-.06, .06), branchAz + wh * 1.3, 5, 0.95,
                         form.LeafLengthMin, form.LeafLengthMax);
+                // Secondary lateral twigs break up the flat tabletop decks.
+                for (int st = 0; st < 2; st++)
+                {
+                    double stAz = branchAz + (st == 0 ? 0.85 : -0.85) + b.Range(-0.20, 0.20);
+                    var stOut = PlantMath.Horizontal(stAz);
+                    int subTwig = b.AddAxis(fork, 0.38 + st * 0.32, stOut * 0.90 + up * b.Range(-0.18, 0.28),
+                        form.BranchLength * b.Range(0.42, 0.62), up * b.Range(-0.30, -0.05), 0.0045, 0.0018, 3, Tissue.Wood, 0.04 * b.Draw(), 0.15);
+                    AddWhorl(b, leaf, subTwig, 0.75, stAz, 4, 0.85, form.LeafLengthMin, form.LeafLengthMax);
+                }
                 // A hanging raceme with several pendant bells beneath each leaf deck.
-                int raceme = b.AddAxis(fork, 0.83, Vec3.Down + outward * 0.15, 0.15,
-                    outward * 0.1, 0.002, 0.001, 3, Tissue.Green, 0.03 * b.Draw(), 0.18);
+                int raceme = b.AddAxis(fork, 0.83, Vec3.Down + outward * 0.15, 0.16,
+                    outward * 0.12, 0.0022, 0.001, 3, Tissue.Green, 0.03 * b.Draw(), 0.18);
                 for (int flower = 0; flower < 4; flower++)
                 {
                     double fa = branchAz + flower * 2.399963;
                     var fh = PlantMath.Horizontal(fa);
-                    int ped = b.AddAxis(raceme, 0.2 + flower * 0.23, Vec3.Down + fh * 0.4, 0.035,
-                        Vec3.Zero, 0.001, 0.0007, 4, Tissue.Green, 0.03 * b.Draw(), 0.12);
-                    b.AddFlat(ped, 1, Vec3.Down + fh * 0.15, form.FlowerLength, form.FlowerHalfWidth, 0.009,
+                    int ped = b.AddAxis(raceme, 0.2 + flower * 0.23, Vec3.Down + fh * 0.4, 0.038,
+                        Vec3.Zero, 0.0011, 0.0007, 4, Tissue.Green, 0.03 * b.Draw(), 0.12);
+                    var bDir = PlantMath.SafeNormal(Vec3.Down + fh * 0.15, Vec3.Down);
+                    b.AddFlat(ped, 1, bDir, form.FlowerLength * 0.34, form.FlowerHalfWidth * 0.72, 0.002,
+                        OrganType.Fruit, calyx, 5, 0.03 * b.Draw(), 0.14);
+                    b.AddFlat(ped, 1, bDir, form.FlowerLength, form.FlowerHalfWidth, 0.009,
                         OrganType.Flower, bell, 5, 0.03 * b.Draw(), 0.2);
                 }
             }
         }
     }
 
-    /// <summary>Horizontal whorl of broad blades on petioles at axis parameter t.</summary>
+    /// <summary>Crossed pair of broad ShootCard blades attached directly at axis parameter t.</summary>
     private static void AddWhorl(PlanBuilder b, ushort leaf, int axis, double t, double az0, int count, double scale, double leafLengthMin, double leafLengthMax)
     {
-        for (int i = 0; i < count; i++)
+        _ = count;
+        double avgLeafLen = 0.5 * (leafLengthMin + leafLengthMax);
+        for (int i = 0; i < 2; i++)
         {
-            double az = az0 + i * Math.Tau / count + b.Range(-0.35, 0.35);
+            double az = az0 + i * (Math.PI * 0.85) + b.Range(-0.30, 0.30);
             var h = PlantMath.Horizontal(az);
-            int pet = b.AddAxis(axis, Math.Clamp(t + b.Range(-0.025, 0.025), 0.05, 0.99), h * 0.82 + Vec3.Up * b.Range(0.28, 0.55), b.Range(0.042, 0.058) * scale,
-                Vec3.Down * 0.25, 0.0035, 0.002, 3, Tissue.Green, 0.03 * b.Draw(), 0.1, OrganFlags.None, OrganType.Petiole);
-            double lLen = b.Range(leafLengthMin, leafLengthMax) * scale * b.Range(0.85, 1.15);
-            b.AddFlat(pet, 1.0, h * 0.99 + Vec3.Up * b.Range(-.22,.28), lLen, lLen * 0.52, 0.0006, OrganType.Leaf, leaf, 4,
-                0.03 * b.Draw(), 0.14);
+            var ld = PlantMath.SafeNormal(h * 0.90 + Vec3.Up * b.Range(-0.46, 0.36), h);
+            double lLen = avgLeafLen * scale * 1.25 * b.Range(0.90, 1.10);
+            int card = b.AddFlat(axis, Math.Clamp(t + b.Range(-0.02, 0.02), 0.05, 0.99),
+                ld, lLen, lLen * 0.52, 0.0006,
+                OrganType.Leaf, leaf, 3, 0.03 * b.Draw(), 0.14);
+            b[card].Up = PlantMath.Rotate(b[card].Up, ld, b.Range(-0.52, 0.52));
         }
     }
 }

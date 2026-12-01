@@ -1,10 +1,10 @@
-﻿{
+{
     "id":  "rainshield",
     "name":  "Rainshield",
     "archetype":  "plant",
     "placementGroup":  "woody",
-    "role":  "Moist-soil broadleaf umbrella colony creating overlapping elevated leaf platforms around stream margins.",
-    "description":  "Many thick separate petioles lift near-orbicular, lightly cupped leaves to unequal heights, layering large round leaf surfaces above a mostly open patch of wet soil.",
+    "role":  "Low, lush broadleaf clumps that shade moist soil along stream margins.",
+    "description":  "Smooth, finely striated stems arch out from the base. Curved petioles carry enormous three-lobed leaves that overlap at different heights, with raised veins and drooping tips.",
     "habitat":  {
                     "substrates":  {
                                        "soil":  1,

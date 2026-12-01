@@ -16,6 +16,8 @@ public partial class GuardianBreathingModifier : SkeletonModifier3D
 {
     private readonly List<int> _boneIndices = new(4);
     private readonly List<Vector3> _restScales = new(4);
+    private int _snoutTipBone = -1;
+    private Vector3 _snoutTipRestScale = Vector3.One;
     private bool _initialized;
     private float _phase;
 
@@ -23,7 +25,12 @@ public partial class GuardianBreathingModifier : SkeletonModifier3D
     public float CurrentExpansion { get; private set; }
     public float Phase => _phase;
 
-    public void Reset() => _initialized = false;
+    public void Reset()
+    {
+        _initialized = false;
+        _snoutTipBone = -1;
+        _snoutTipRestScale = Vector3.One;
+    }
 
     public override void _ProcessModificationWithDelta(double delta)
     {
@@ -92,10 +99,14 @@ public partial class GuardianBreathingModifier : SkeletonModifier3D
                     }
                 }
             }
+            _snoutTipBone = skeleton.FindBone("SnoutTip");
+            if (_snoutTipBone >= 0)
+                _snoutTipRestScale = skeleton.GetBoneRest(_snoutTipBone).Basis.Scale;
+
             _initialized = true;
         }
 
-        if (_boneIndices.Count == 0) return;
+        if (_boneIndices.Count == 0 && _snoutTipBone < 0) return;
 
         float rate = Activity switch
         {
@@ -131,6 +142,18 @@ public partial class GuardianBreathingModifier : SkeletonModifier3D
                 restScale.Z * (1.0f + boneAmp * 0.8f)
             );
             skeleton.SetBonePoseScale(bone, scaleMod);
+        }
+
+        // Subtle nostril-flare pulse on SnoutTip (e.g. dewhorn velvety proboscis)
+        if (_snoutTipBone >= 0)
+        {
+            float flare = MathF.Sin(_phase - 0.35f) * amp * 1.4f;
+            Vector3 snoutScale = new Vector3(
+                _snoutTipRestScale.X * (1.0f + flare),
+                _snoutTipRestScale.Y * (1.0f + flare * 0.4f),
+                _snoutTipRestScale.Z * (1.0f + flare * 0.8f)
+            );
+            skeleton.SetBonePoseScale(_snoutTipBone, snoutScale);
         }
     }
 }

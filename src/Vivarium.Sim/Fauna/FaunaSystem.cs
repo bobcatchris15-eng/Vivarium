@@ -124,9 +124,9 @@ public sealed class FaunaSystem
     }
 
     /// <summary>Position an animal of this species would occupy at xz (Y from terrain, prop top, or water column).</summary>
-    public double RestingY(FaunaSpeciesDef sp, Vec2 p, double columnFraction = 0.5)
+    public double RestingY(FaunaSpeciesDef sp, Vec2 p, double columnFraction = 0.5, double altitude = 0.22)
     {
-        if (sp.Flies) return _w.GroundHeight(p) + Math.Max(0.14, sp.VisualScale * (sp.SizeMin + sp.SizeMax) * 0.8);
+        if (sp.Flies) return _w.GroundHeight(p) + Math.Max(0.08, Math.Max(altitude, sp.VisualScale * (sp.SizeMin + sp.SizeMax) * 0.5));
         if (sp.Medium == Medium.Aquatic)
         {
             double bed = _w.Terrain.Height(p), depth = _w.Water.OpenWaterDepth(p);
@@ -248,37 +248,140 @@ public sealed class FaunaSystem
                 turn += diff * weight;
             }
             double maxTurn = sp.TurnRate * dt * (disturbed || stranded ? 2 : 1);
-            f.Heading = MathD.WrapAngle(f.Heading + MathD.Clamp(turn, -maxTurn, maxTurn));
-
-            double speed = sp.Speed * ph.SpeedScale * (disturbed ? 3.0 : 1.0) * (f.Energy < 0.15 * sp.MaxEnergy ? 0.6 : 1.0);
-            // Advance in fixed slices so a coarse cadence cannot stretch the gap between two passability samples.
-            int slices = (int)Math.Max(1, Math.Ceiling(dt / MaxLocomotionSlice));
-            double slice = dt / slices;
-            for (int sl = 0; sl < slices; sl++)
+            double indivSpeed = 0.85 + 0.30 * Rng.HashUnit(_w.Seed, _wanderHash, f.Id.Value, 0xCAFEUL);
+            if (disturbed || stranded)
             {
-                var from = f.PositionXZ;
-                var cand = from + Vec2.FromAngle(f.Heading) * (speed * slice);
-                if (stranded || IsPassable(sp, cand))
+                f.Mode = FaunaMode.Move;
+                f.ModeUntil = now + 2.0;
+            }
+            else if (f.ModeUntil <= 0 && f.IntentSteps <= 1)
+            {
+                f.Mode = FaunaMode.Move;
+                f.ModeUntil = now + 3.0;
+            }
+            else if (now >= f.ModeUntil)
+            {
+                double mr = Rng.HashUnit(_w.Seed, _wanderHash, f.Id.Value, (ulong)tick ^ 0xBEEFUL);
+                double md = Rng.HashUnit(_w.Seed, _wanderHash, f.Id.Value, (ulong)tick ^ 0xFEEDUL);
+                if (sp.Model is "toad" or "salamander" or "aquatic_larva")
                 {
-                    f.X = cand.X; f.Z = cand.Z;
+                    if (f.Energy > 0.35 * sp.MaxEnergy && mr < 0.65)
+                    {
+                        f.Mode = FaunaMode.Ambush;
+                        f.ModeUntil = now + (12.0 + md * 16.0) * (2.0 - indivSpeed);
+                    }
+                    else
+                    {
+                        f.Mode = FaunaMode.Move;
+                        f.ModeUntil = now + 6.0 + md * 8.0;
+                    }
+                }
+                else if (sp.Model is "springtail" or "silverfish" or "harvestman")
+                {
+                    if (mr < 0.35)
+                    {
+                        f.Mode = FaunaMode.Pause;
+                        f.ModeUntil = now + (2.0 + md * 4.0) * (2.0 - indivSpeed);
+                    }
+                    else
+                    {
+                        f.Mode = FaunaMode.Move;
+                        f.ModeUntil = now + 5.0 + md * 7.0;
+                    }
+                }
+                else if (sp.Flies)
+                {
+                    if (mr < 0.18)
+                    {
+                        f.Mode = FaunaMode.Rest;
+                        f.ModeUntil = now + 4.0 + md * 6.0;
+                    }
+                    else
+                    {
+                        f.Mode = FaunaMode.Move;
+                        f.ModeUntil = now + 10.0 + md * 12.0;
+                    }
+                }
+                else if (sp.Medium == Medium.Aquatic && sp.Model != "snail")
+                {
+                    if (mr < 0.15)
+                    {
+                        f.Mode = FaunaMode.Pause;
+                        f.ModeUntil = now + 2.0 + md * 3.0;
+                    }
+                    else
+                    {
+                        f.Mode = FaunaMode.Move;
+                        f.ModeUntil = now + 12.0 + md * 14.0;
+                    }
                 }
                 else
                 {
-                    // blocked: turn away deterministically and try a sidestep
-                    double flip = Rng.HashUnit(_w.Seed, _wanderHash, f.Id.Value, (ulong)tick ^ 0xABCDUL) < 0.5 ? 1 : -1;
-                    f.Heading = MathD.WrapAngle(f.Heading + flip * (Math.PI * 0.6));
-                    var side = from + Vec2.FromAngle(f.Heading) * (speed * slice * 0.5);
-                    if (IsPassable(sp, side)) { f.X = side.X; f.Z = side.Z; }
+                    if (f.Energy < sp.HungerThreshold * sp.MaxEnergy && FoodAt(sp, p) > 0.25 && mr < 0.65)
+                    {
+                        f.Mode = FaunaMode.Feed;
+                        f.ModeUntil = now + 8.0 + md * 10.0;
+                    }
+                    else if (mr < 0.22)
+                    {
+                        f.Mode = FaunaMode.Pause;
+                        f.ModeUntil = now + (4.0 + md * 6.0) * (2.0 - indivSpeed);
+                    }
+                    else
+                    {
+                        f.Mode = FaunaMode.Move;
+                        f.ModeUntil = now + 10.0 + md * 14.0;
+                    }
+                }
+            }
+
+            double modeSpeed = f.Mode == FaunaMode.Move ? 1.0 : 0.0;
+            double slopeFactor = (!sp.Flies && sp.Medium == Medium.Terrestrial)
+                ? Math.Clamp(0.35 + 0.65 * _w.Terrain.Normal(p).Y, 0.45, 1.0)
+                : 1.0;
+            double speed = sp.Speed * ph.SpeedScale * indivSpeed * slopeFactor * modeSpeed
+                * (disturbed ? 3.0 : 1.0) * (f.Energy < 0.15 * sp.MaxEnergy ? 0.6 : 1.0);
+            if (speed > 1e-9)
+            {
+                f.Heading = MathD.WrapAngle(f.Heading + MathD.Clamp(turn, -maxTurn, maxTurn));
+                // Advance in fixed slices so a coarse cadence cannot stretch the gap between two passability samples.
+                int slices = (int)Math.Max(1, Math.Ceiling(dt / MaxLocomotionSlice));
+                double slice = dt / slices;
+                for (int sl = 0; sl < slices; sl++)
+                {
+                    var from = f.PositionXZ;
+                    var cand = from + Vec2.FromAngle(f.Heading) * (speed * slice);
+                    if (stranded || IsPassable(sp, cand))
+                    {
+                        f.X = cand.X; f.Z = cand.Z;
+                    }
+                    else
+                    {
+                        // blocked: turn away deterministically and try a sidestep
+                        double flip = Rng.HashUnit(_w.Seed, _wanderHash, f.Id.Value, (ulong)tick ^ 0xABCDUL) < 0.5 ? 1 : -1;
+                        f.Heading = MathD.WrapAngle(f.Heading + flip * (Math.PI * 0.6));
+                        var side = from + Vec2.FromAngle(f.Heading) * (speed * slice * 0.5);
+                        if (IsPassable(sp, side)) { f.X = side.X; f.Z = side.Z; }
+                    }
                 }
             }
             // stay inside the island regardless of anything else
             var clamped = _w.Domain.ClampInside(f.PositionXZ, 0.04);
             f.X = clamped.X; f.Z = clamped.Z;
 
-            if (sp.Medium == Medium.Aquatic && sp.Model != "snail")
+            if (sp.Flies)
+            {
+                double altWave = Rng.HashUnit(_w.Seed, _wanderHash, f.Id.Value, (ulong)w0 ^ 0xF17EUL);
+                double targetAlt = f.Mode == FaunaMode.Rest ? 0.09 : 0.12 + 0.38 * altWave;
+                f.Altitude = MathD.Lerp(f.Altitude, targetAlt, Math.Min(1.0, dt * 0.25));
+                f.Y = RestingY(sp, f.PositionXZ, 0.5, f.Altitude);
+            }
+            else if (sp.Medium == Medium.Aquatic && sp.Model != "snail")
             {
                 double pitchNoise = Rng.HashUnit(_w.Seed, _wanderHash, f.Id.Value, (ulong)tick ^ 0x5151UL) * 2 - 1;
-                f.Pitch = MathD.Clamp(f.Pitch + pitchNoise * 0.08, 0.05, 0.95);
+                double minPitch = sp.Model is "triops" or "aquatic_larva" ? 0.02 : sp.Model == "shrimp" ? 0.05 : sp.Model == "minnow" ? 0.35 : 0.05;
+                double maxPitch = sp.Model is "triops" or "aquatic_larva" ? 0.14 : sp.Model == "shrimp" ? 0.42 : sp.Model == "minnow" ? 0.78 : 0.95;
+                f.Pitch = MathD.Clamp(f.Pitch + pitchNoise * 0.08, minPitch, maxPitch);
                 if (sp.Schooling != null) f.Pitch = MathD.Lerp(f.Pitch, 0.55, 0.05);
                 f.Y = RestingY(sp, f.PositionXZ, f.Pitch);
             }

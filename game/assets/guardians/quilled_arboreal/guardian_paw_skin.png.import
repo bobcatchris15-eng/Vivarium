@@ -3,22 +3,23 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://e2gaghdl8hme"
-path="res://.godot/imported/guardian_paw_skin.png-00493a95f0080f077356f560667d6662.ctex"
+path.s3tc="res://.godot/imported/guardian_paw_skin.png-00493a95f0080f077356f560667d6662.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "994d6bbba183f266f5d76e3cfd784090"
+"md5": "d9ce956aab2f9ee23b711e82fa8beca4"
 }
 
 [deps]
 
 source_file="res://assets/guardians/quilled_arboreal/guardian_paw_skin.png"
-dest_files=["res://.godot/imported/guardian_paw_skin.png-00493a95f0080f077356f560667d6662.ctex"]
+dest_files=["res://.godot/imported/guardian_paw_skin.png-00493a95f0080f077356f560667d6662.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

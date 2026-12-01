@@ -21,33 +21,37 @@ public sealed class Sheet14GeometrySelfTest : IReprSelfTest
             }
             var gen = HerbGraphSpecies.Create(new FloraSpeciesDef { Id="pondstars", Height=.1, RadiusAtMax=.5 })!;
             var planStars = gen.PlanFor(seed,1);
-            var leaves = planStars.Items.Where(o => planStars.Shapes[o.ShapeId].Name.StartsWith("pondstars_star_")).ToArray();
-            if (leaves.Length < 12 || leaves.Select(o => planStars.Shapes[o.ShapeId].LobeCount).Distinct().Count() != 3)
-                return "pondstars must have distinct four-, five-, and six-point leaflets";
-            if (leaves.Any(o => Math.Abs((o.P1-o.P0).Normalized().Y) > .01 || Math.Abs(o.Up.Normalized().Y) < .99))
-                return "pondstars leaflets must lie horizontally";
+            if (planStars.Shapes.Any(s => s.SurfaceForm == OrganSurfaceForm.Star))
+                return "pondstars must replace Star polygons with Lamina rosette blades";
+            var leaves = planStars.Items.Where(o => o.Type == OrganType.Leaf && planStars.Shapes[o.ShapeId].SurfaceForm == OrganSurfaceForm.Lamina).ToArray();
+            if (leaves.Length < 70)
+                return "pondstars must have multi-whorl Lamina rosettes (>= 70 blades)";
+            if (leaves.Select(o => o.Parent).Distinct().Count() < 5)
+                return "pondstars must have at least 5 distinct rosette parent hubs";
+            if (leaves.Any(o => planStars.Shapes[o.ShapeId].TipNotchDepth < 0.05f))
+                return "pondstars blades must carry a distinct apical notch";
+            if (leaves.Any(o => o.P0.Y < 0 || o.P1.Y < 0 || Math.Abs((o.P1-o.P0).Normalized().Y) > .25 || o.Up.Normalized().Y < .85))
+                return "pondstars leaflets must float horizontally";
             foreach (double age in new[] { .35, .7, 1.0 })
             {
                 var plant=gen.Create(seed,1); gen.Grow(plant,age,1,null);
+                if (plant.Organs.Where(o => o.Type == OrganType.Leaf).Any(o => o.Start.Y < 0 || o.End.Y < 0))
+                    return "pondstars leaf organs must remain above water/ground plane";
                 foreach (int detail in new[] { 0, 1, 2 })
                 {
                     var assembly=PlantCompiler.Compile(plant,detail);
-                    var starInstances = assembly.Instances.Where(i => plant.Shapes[i.ShapeId].Name.StartsWith("pondstars_star_")).ToArray();
-                    if (starInstances.Length == 0) return "pondstars leaflets must be visible throughout growth";
-                    foreach (var instance in starInstances)
+                    var shapeMeshes=plant.Shapes.Select(s => PlantCompiler.BuildShapeMesh(s,detail)).ToArray();
+                    var flat=PlantCompiler.Flatten(plant,assembly,shapeMeshes);
+                    if (flat.VertexCount == 0 || Enumerable.Range(0,flat.VertexCount).Any(v => flat.Position(v).Y < -0.001))
+                        return "pondstars assembly must remain above water/ground plane";
+                    var leafInstances = assembly.Instances.Where(i => plant.Shapes[i.ShapeId].SurfaceForm == OrganSurfaceForm.Lamina).ToArray();
+                    if (leafInstances.Length == 0) return "pondstars leaflets must be visible throughout growth";
+                    foreach (var shapeId in leafInstances.Select(i => i.ShapeId).Distinct())
                     {
-                        var shape=plant.Shapes[instance.ShapeId];
-                        var mesh=PlantCompiler.BuildShapeMesh(shape,detail);
-                        if (mesh.VertexCount < shape.LobeCount*2+1 || mesh.TriangleCount < shape.LobeCount*2 ||
+                        var mesh=shapeMeshes[shapeId];
+                        if (mesh.VertexCount == 0 || mesh.TriangleCount == 0 ||
                             Enumerable.Range(0,mesh.VertexCount).Any(v => !mesh.Position(v).IsFinite || !mesh.NormalAt(v).IsFinite))
-                            return "pondstars star surfaces must remain complete and finite at every LOD";
-                        for (int v=1; v<=shape.LobeCount*2; v++)
-                        {
-                            var point=mesh.Position(v);
-                            double radius=Math.Sqrt(point.X*point.X+(point.Z-.5)*(point.Z-.5));
-                            if (Math.Abs(point.Y)>1e-6 || (v%2 == 1 ? radius < .48 : radius > .25))
-                                return "pondstars leaf outline must alternate sharp tips and recessed sinuses";
-                        }
+                            return "pondstars Lamina surfaces must remain complete and finite at every LOD";
                     }
                 }
             }
@@ -59,6 +63,27 @@ public sealed class Sheet14GeometrySelfTest : IReprSelfTest
                     if (!mesh.UV2.Where((_,i) => i%2==1).Any(v => v == -2) || !mesh.UV2.Where((_,i) => i%2==1).Any(v => v == -3))
                         return "pitcher outer and inner walls must reach the live pitcher material";
                 }
+            var cinderGen = HerbGraphSpecies.Create(new FloraSpeciesDef { Id="cinderberry", Height=.1, RadiusAtMax=.3 })!;
+            var cinderPlant = cinderGen.Create(seed, 1);
+            cinderGen.Grow(cinderPlant, 1.0, 1.0, null);
+            int fruitShape = Array.FindIndex(cinderPlant.Shapes, s => s.Name == "cinderberry_ember_fruit");
+            int calyxShape = Array.FindIndex(cinderPlant.Shapes, s => s.Name == "cinderberry_calyx");
+            if (fruitShape < 0 || calyxShape < 0) return "cinderberry must define fruit and calyx shapes";
+            int fruitCount = 0;
+            foreach (var o in cinderPlant.Organs)
+            {
+                if (o.ShapeId != fruitShape && o.ShapeId != calyxShape) continue;
+                if (o.Parent < 0) return "cinderberry fruit/calyx must have a pedicel parent";
+                var ped = cinderPlant.Organs[o.Parent];
+                if ((o.Start - ped.End).Length > 0.001)
+                    return $"cinderberry {cinderPlant.Shapes[o.ShapeId].Name} detached from pedicel end by {(o.Start - ped.End).Length * 1000:F2} mm";
+                if (o.ShapeId == fruitShape)
+                {
+                    fruitCount++;
+                    if (o.End.Y < 0) return $"cinderberry fruit tip dips below ground: {o.End.Y:F4}";
+                }
+            }
+            if (fruitCount == 0) return "cinderberry must produce ember fruits at maturity";
         }
         return null;
     }

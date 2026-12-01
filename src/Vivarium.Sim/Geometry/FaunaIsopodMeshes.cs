@@ -17,9 +17,11 @@ public static partial class OrganismMeshes
         {
             double t=(double)row/rows,q=-1.45+2.90*k/sides;
             double edge=Math.Sin(q)*Math.Sin(q);
-            var p=new Vec3((2*t-1)*halfLength-.014*edge,
-                height*Math.Cos(q)+.009*Math.Sin(Math.PI*t)-.004*t-layer*.004,
-                width*Math.Sin(q));
+            double epimera=Math.Pow(Math.Abs(Math.Sin(q)),3.0);
+            double scallop=1.0-.06*Math.Pow(2*t-1,2)*epimera;
+            var p=new Vec3((2*t-1)*halfLength-.016*edge,
+                height*Math.Cos(q)+.009*Math.Sin(Math.PI*t)-.004*t+.010*epimera-layer*.004,
+                width*Math.Sin(q)*(1.0+.14*epimera)*scallop);
             var n=Turn(new Vec3(.04,Math.Cos(q)/height,Math.Sin(q)/width).Normalized())*(layer==0?1:-1);
             m.AddVertex(centre+Turn(p),n,Body,0,bodyU,(double)k/sides,1,0);
         }
@@ -97,8 +99,9 @@ public static partial class OrganismMeshes
         for(int layer=0;layer<2;layer++)for(int row=0;row<=rows;row++)for(int side=0;side<=sides;side++)
         {
             double t=(double)row/rows,theta=angle+(t-.5)*.98,phi=-1.45+2.90*side/sides;
-            double radius=.182+.002*Math.Sin(Math.PI*t)-layer*.003;
-            var p=new Vec3(radius*Math.Cos(theta)*Math.Cos(phi),.223+radius*Math.Sin(theta)*Math.Cos(phi),(.214-layer*.003)*Math.Sin(phi));
+            double epimera=Math.Pow(Math.Abs(Math.Sin(phi)),3.0);
+            double radius=.182+.002*Math.Sin(Math.PI*t)+.008*epimera-layer*.003;
+            var p=new Vec3(radius*Math.Cos(theta)*Math.Cos(phi),.223+radius*Math.Sin(theta)*Math.Cos(phi),(.214*(1.0+.10*epimera)-layer*.003)*Math.Sin(phi));
             var n=new Vec3(Math.Cos(theta)*Math.Cos(phi),Math.Sin(theta)*Math.Cos(phi),Math.Sin(phi))*(layer==0?1:-1);
             m.AddVertex(p,n,Body,0,bodyU,(double)side/sides,1,0);
         }

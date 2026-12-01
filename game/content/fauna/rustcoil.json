@@ -4,7 +4,7 @@
   "medium": "terrestrial",
   "guild": "terrestrial_grazer_detritivore",
   "role": "Large many-segmented litter shredder and fungal detritivore.",
-  "description": "Copper-ringed body segments advance in slow waves through damp litter, reducing coarse dead material to fine organic fragments.",
+  "description": "Articulated copper-and-verdigris keeled segments advance in slow waves through damp litter, reducing coarse dead material to fine organic fragments.",
   "habitat": {
     "moisture": {
       "optimum": 0.68,
@@ -103,9 +103,9 @@
       "fullSpeed": 0.7,
       "idleMotion": 0.12,
       "amplitude": 1,
-      "bodyWave": 0.28,
+      "bodyWave": 0.5,
       "limbSweep": 1.0,
-      "limbLift": 0.75,
+      "limbLift": 1.05,
       "bob": 0.02,
       "phaseSpread": 3.6,
       "dutyFactor": 0.72

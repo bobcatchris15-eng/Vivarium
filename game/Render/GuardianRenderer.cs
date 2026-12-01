@@ -382,23 +382,27 @@ public partial class GuardianRenderer : Node3D
 
     private static void ConfigureBoaContact(GuardianAppendageModifier contact)
     {
-        // Profile-centered solo v7 rig; exact33stations plus the true terminal leaf.
+        // Tendrilwyrm (canopy_serpent): 33 stations plus terminal leaf, narrowed -35% at cervical neck
+        // (Body00..Body06) and smoothly tapered along the posterior tail for the fern-crosier tip.
         contact.ContinuousGroundedBody = true; contact.ChainPrefix = "Body";
         contact.ChainIndexFormat = "D2"; contact.FirstTailIndex = 0;
         contact.TipSegmentLength = 0.006000212394f;
-        contact.RootRadius = 0.0419885001f; contact.TipRadius = .003f;
+        contact.RootRadius = 0.0309345f; contact.TipRadius = .002f;
         contact.BodyBrushRadius = .105f;
-        contact.LateralRadii = new[] { 0.0419885001f, 0.0470271221f, 0.051122084f, 0.0590299979f, 0.0647173169f, 0.0666023844f, 0.0713485516f, 0.0760184807f, 0.0776514904f, 0.0791961493f, 0.0817319441f, 0.0836959296f, 0.0839308247f, 0.0836628962f, 0.0832969434f, 0.082997007f, 0.0827303847f, 0.079570254f, 0.0746481112f, 0.0707969972f, 0.0693451466f, 0.0643679949f, 0.0589223608f, 0.0568638163f, 0.0507507318f, 0.0449710634f, 0.0415606457f, 0.033094867f, 0.0286559611f, 0.0220217829f, 0.0150052151f, 0.00945751123f, 0.00217846875f, 0.003f };
-        contact.GroundRadii = new[] { 0.0144f, 0.040244081f, 0.056619353f, 0.063017101f, 0.067618318f, 0.069380629f, 0.073860392f, 0.078268196f, 0.079802466f, 0.081052143f, 0.08310368f, 0.084692605f, 0.084807928f, 0.084157641f, 0.083269439f, 0.082541466f, 0.082203829f, 0.079860239f, 0.076209919f, 0.073353888f, 0.071948366f, 0.066243917f, 0.060002527f, 0.057679457f, 0.051085223f, 0.044850648f, 0.041338213f, 0.032662715f, 0.028115153f, 0.0215093f, 0.014522689f, 0.01001142f, 0.0041224488f, 0.00408f };
+        contact.LateralRadii = new[] { 0.0309345f, 0.0302263f, 0.0358801f, 0.0462231f, 0.0544666f, 0.0619636f, 0.0700148f, 0.0732727f, 0.0733331f, 0.0743053f, 0.0765347f, 0.0789025f, 0.0799499f, 0.0800983f, 0.0798292f, 0.0785774f, 0.0773368f, 0.0752686f, 0.071404f, 0.0679959f, 0.0670058f, 0.0629338f, 0.0561121f, 0.0499301f, 0.0444697f, 0.036879f, 0.0331824f, 0.0271568f, 0.0200608f, 0.0160059f, 0.0093988f, 0.0063752f, 0.0036f, 0.002f };
+        contact.GroundRadii = new[] { 0.0185332f, 0.0411668f, 0.0478934f, 0.057985f, 0.058971f, 0.0646419f, 0.0720591f, 0.076772f, 0.0783909f, 0.0797713f, 0.0817614f, 0.0832424f, 0.0833326f, 0.0827329f, 0.0818515f, 0.0810939f, 0.0807154f, 0.0784285f, 0.0747907f, 0.0719011f, 0.0704398f, 0.0639882f, 0.0563635f, 0.0522968f, 0.043921f, 0.0364141f, 0.031749f, 0.022853f, 0.0185097f, 0.0133217f, 0.0081121f, 0.005799f, 0.0020754f, 0.002f };
     }
 
     private static Shader? _guardianShader;
     private static Shader GuardianShader => _guardianShader ??= GD.Load<Shader>("res://Shaders/guardian_surface.gdshader");
+    private static Shader? _guardianDewdropShader;
+    private static Shader GuardianDewdropShader => _guardianDewdropShader ??= GD.Load<Shader>("res://Shaders/guardian_dewdrop.gdshader");
 
     private static int ModeFor(string name)
     {
         string n = name.ToLowerInvariant();
-        if (n.Contains("mouth") || n.Contains("mucosa") || n.Contains("tongue") || n.Contains("nostril") || n.Contains("rhinarium") || n.Contains("nasal") || n.Contains("pad") || n.Contains("underbelly") || n.Contains("dewdrop")) return 3;
+        if (n.Contains("dewdrop")) return 5;
+        if (n.Contains("mouth") || n.Contains("mucosa") || n.Contains("tongue") || n.Contains("nostril") || n.Contains("rhinarium") || n.Contains("nasal") || n.Contains("pad") || n.Contains("underbelly")) return 3;
         if (n.Contains("iris") || n.Contains("eye") || n.Contains("cornea") || n.Contains("pupil")) return 4;
         if (n.Contains("keratin") || n.Contains("scute") || n.Contains("claw") || n.Contains("horn") || n.Contains("quill") || n.Contains("tooth") || n.Contains("teeth") || n.Contains("incisor") || n.Contains("ivory") || n.Contains("whisker") || n.Contains("vibrissae") || n.Contains("scale") || n.Contains("labial") || n.Contains("carapace") || n.Contains("armor") || n.Contains("shell") || n.Contains("hoof") || n.Contains("bill") || n.Contains("beak")) return 0;
         if (n.Contains("bristle") || n.Contains("plumage")) return 2;
@@ -407,7 +411,7 @@ public partial class GuardianRenderer : Node3D
         return 3;
     }
 
-    private static Color ResolveGuardianBaseColor(string name, Color sourceColor)
+    private static Color ResolveGuardianBaseColor(string name, Color sourceColor, bool hasAlbedoTexture, string? archetype)
     {
         string n = name.ToLowerInvariant();
         // Dedicated dark obsidian pupil meshes
@@ -416,13 +420,22 @@ public partial class GuardianRenderer : Node3D
         if (n.Contains("eye deep umber"))
             return new Color(0.02f, 0.015f, 0.01f, 1.0f);
 
+        // Preserve ruffleback's golden-olive eye tint instead of forcing amber-brown
+        if (archetype == "ruffleback" && n.Contains("eye iris"))
+        {
+            if (hasAlbedoTexture || sourceColor.R < 0.92f || sourceColor.G < 0.92f || sourceColor.B < 0.92f)
+                return sourceColor;
+            return new Color(0.38f, 0.42f, 0.12f, 1.0f);
+        }
+
         // Corneal and iris eye meshes: return rich amber-gold iris tone (mode 4 shader builds dark pupil + radial fibers)
         if (n.Contains("saigaamberiris") || n.Contains("saigaeyecornea") || n.Contains("wetcornea") || n.Contains("amberiris")
             || n.Contains("iris amber brown") || n.Contains("eye iris") || n == "eye" || n.Contains("boaeyegold") || n.Contains("warmiris"))
             return new Color(0.52f, 0.30f, 0.09f, 1.0f);
 
-        // Fernback coat relies on vertex color striping without albedo texture; restore warm sandy-ochre tint
-        if (n.Contains("fernback short coat"))
+        // Fernback coat relies on vertex color striping when no albedo texture is bound;
+        // gate the ochre multiplier so textured fur is not double-darkened.
+        if (!hasAlbedoTexture && n.Contains("fernback short coat"))
             return new Color(0.76f, 0.64f, 0.48f, 1.0f);
 
         // Multi-material glTF exports from Blender 5.2 drop COLOR_0 on secondary primitives,
@@ -479,15 +492,21 @@ public partial class GuardianRenderer : Node3D
                     mesh.SetSurfaceOverrideMaterial(i, highlight);
                     continue;
                 }
-                var material = new ShaderMaterial { Shader = GuardianShader, ResourceName = source.ResourceName };
                 int mode = ModeFor(source.ResourceName);
+                var material = new ShaderMaterial
+                {
+                    Shader = mode == 5 ? GuardianDewdropShader : GuardianShader,
+                    ResourceName = source.ResourceName
+                };
                 material.SetShaderParameter("mode", mode);
+                if (mode == 5 && mesh.Mesh.GetSurfaceCount() == 1)
+                    mesh.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
 
-                Color baseColor = ResolveGuardianBaseColor(source.ResourceName, source.AlbedoColor);
+                Color baseColor = ResolveGuardianBaseColor(source.ResourceName, source.AlbedoColor, source.AlbedoTexture != null, _def?.Archetype);
                 float roughness = Math.Clamp(source.Roughness <= 0 ? 1f : source.Roughness, 0.05f, 1f);
 
-                // Apply subtle individual variation to non-corneal surfaces
-                if (mode != 4)
+                // Apply subtle individual variation to non-corneal, non-water surfaces
+                if (mode != 4 && mode != 5)
                 {
                     float rMul = Math.Clamp(1.0f + rWarmth + rValue, 0.85f, 1.15f);
                     float gMul = Math.Clamp(1.0f + (rWarmth * 0.5f) + rValue, 0.85f, 1.15f);

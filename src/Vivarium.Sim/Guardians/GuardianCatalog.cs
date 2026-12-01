@@ -25,10 +25,10 @@ public static class GuardianCatalog
 
     public static IReadOnlyList<GuardianDef> All { get; } = Array.AsReadOnly(new[]
     {
-        // G01 — Crested canopy guardian (Hoatzin-inspired)
+        // G01 — Cindercrest (Hoatzin-inspired)
         new GuardianDef(
             Id: CrestedCanopy,
-            Name: "Crested Canopy Guardian",
+            Name: "Cindercrest",
             Archetype: "crested_canopy",
             Locomotion: LocomotionMode.AvianPerchHop,
             AdultMass: 1.2,
@@ -40,7 +40,7 @@ public static class GuardianCatalog
             PreferredDiets: Array.AsReadOnly(new[] { "fruit", "flora:foliage", "seeds" }),
             BaseColor: new Vec3(0.55, 0.38, 0.18),
             SecondaryColor: new Vec3(0.12, 0.45, 0.65),
-            Description: "Layered rust plumage, bright turquoise eye patch, erectile crest, and deliberate branch-climbing.",
+            Description: "Layered rust plumage, cobalt facial skin, fiery fan-crest, curved wing-thumb claws, and twin copper-violet tail streamers tipped with ember ocelli.",
             BehaviorProfile: new GuardianBehaviorProfile(
                 ForageWeight: 1.1,
                 DrinkFrequency: 0.9,
@@ -59,10 +59,10 @@ public static class GuardianCatalog
             )
         ),
 
-        // G02 — Armored forest guardian (Pangolin-inspired)
+        // G02 — Bramblecone (Pangolin-inspired)
         new GuardianDef(
             Id: ArmoredForest,
-            Name: "Armored Forest Guardian",
+            Name: "Bramblecone",
             Archetype: "armored_forest",
             Locomotion: LocomotionMode.TerrestrialQuadruped,
             AdultMass: 12.0,
@@ -74,7 +74,7 @@ public static class GuardianCatalog
             PreferredDiets: Array.AsReadOnly(new[] { "detritus", "litter", "biofilm" }),
             BaseColor: new Vec3(0.48, 0.38, 0.28),
             SecondaryColor: new Vec3(0.72, 0.58, 0.36),
-            Description: "Overlapping keratin plates, digging claws, heavy tail, and defensive curling reflex.",
+            Description: "A forest-floor scale-bearer whose keeled keratin plates mimic weathered spruce cones rimmed in pale celadon lichen patina and translucent amber resin tips.",
             BehaviorProfile: new GuardianBehaviorProfile(
                 ForageWeight: 1.0,
                 DrinkFrequency: 0.7,
@@ -93,10 +93,10 @@ public static class GuardianCatalog
             )
         ),
 
-        // G03 — Canopy serpent guardian (Tree boa-inspired)
+        // G03 — Tendrilwyrm (Tree boa-inspired)
         new GuardianDef(
             Id: CanopySerpent,
-            Name: "Canopy Serpent Guardian",
+            Name: "Tendrilwyrm",
             Archetype: "canopy_serpent",
             Locomotion: LocomotionMode.Serpentine,
             AdultMass: 6.5,
@@ -108,7 +108,7 @@ public static class GuardianCatalog
             PreferredDiets: Array.AsReadOnly(new[] { "fauna:small", "detritus" }),
             BaseColor: new Vec3(0.32, 0.42, 0.24),
             SecondaryColor: new Vec3(0.70, 0.55, 0.18),
-            Description: "Muscular branch-wrapping coils, suspended resting loops, and slow deliberate thermal basking.",
+            Description: "An arboreal vine-serpent whose keeled emerald scales carry golden leaf-vein chevrons, a soft forked botanical rostral tendril, and a fern-crosier prehensile tail tip.",
             BehaviorProfile: new GuardianBehaviorProfile(
                 ForageWeight: 0.8,
                 DrinkFrequency: 0.6,
@@ -126,10 +126,10 @@ public static class GuardianCatalog
             )
         ),
 
-        // G04 — Great ground guardian (Asian water monitor-inspired)
+        // G04 — Cragmaw (Monitor-inspired)
         new GuardianDef(
             Id: GreatGround,
-            Name: "Great Ground Guardian",
+            Name: "Cragmaw",
             Archetype: "great_ground",
             Locomotion: LocomotionMode.TerrestrialQuadruped,
             AdultMass: 25.0,
@@ -141,7 +141,7 @@ public static class GuardianCatalog
             PreferredDiets: Array.AsReadOnly(new[] { "fruit", "detritus", "fauna:small" }),
             BaseColor: new Vec3(0.24, 0.26, 0.22),
             SecondaryColor: new Vec3(0.65, 0.62, 0.45),
-            Description: "Heavy sprawling walk, powerful lateral tail, probing forked tongue, and fallen log exploration.",
+            Description: "A heavy sun-basking boulder-drake armored in weathered slate-and-ochre osteoderm rosettes with mineral-glinting dorsal scutes and a copper-amber throat dewlap.",
             BehaviorProfile: new GuardianBehaviorProfile(
                 ForageWeight: 1.2,
                 DrinkFrequency: 1.3,
@@ -159,10 +159,10 @@ public static class GuardianCatalog
             )
         ),
 
-        // G05 — Long-nosed woodland guardian (Coati-inspired)
+        // G05 — Trufflesnout (Coati-inspired)
         new GuardianDef(
             Id: Woodland,
-            Name: "Long-nosed Woodland Guardian",
+            Name: "Trufflesnout",
             Archetype: "woodland_omnivore",
             Locomotion: LocomotionMode.TerrestrialQuadruped,
             AdultMass: 5.5,
@@ -174,7 +174,7 @@ public static class GuardianCatalog
             PreferredDiets: Array.AsReadOnly(new[] { "fruit", "seeds", "litter", "detritus" }),
             BaseColor: new Vec3(0.50, 0.32, 0.20),
             SecondaryColor: new Vec3(0.85, 0.78, 0.65),
-            Description: "Flexible investigative snout, agile climbing gait, ringed tail carried upright, and litter rooting.",
+            Description: "An inquisitive woodland root-delver with a mobile, rosette-flared sensory nose pad, mossy-russet badger-striped shoulders, and a high-held lantern-plumed ringed tail.",
             BehaviorProfile: new GuardianBehaviorProfile(
                 ForageWeight: 1.3,
                 DrinkFrequency: 1.1,
@@ -192,10 +192,10 @@ public static class GuardianCatalog
             )
         ),
 
-        // G06 — Quilled arboreal guardian (Brazilian porcupine-inspired)
+        // G06 — Chimequill (Porcupine-inspired)
         new GuardianDef(
             Id: QuilledArboreal,
-            Name: "Quilled Arboreal Guardian",
+            Name: "Chimequill",
             Archetype: "quilled_arboreal",
             Locomotion: LocomotionMode.ArborealClimber,
             AdultMass: 4.8,
@@ -207,7 +207,7 @@ public static class GuardianCatalog
             PreferredDiets: Array.AsReadOnly(new[] { "fruit", "flora:bark", "flora:fungus" }),
             BaseColor: new Vec3(0.28, 0.24, 0.20),
             SecondaryColor: new Vec3(0.85, 0.82, 0.68),
-            Description: "Prehensile gripping tail, bicoloured defensive quills, deliberate climbing, and canopy rest.",
+            Description: "A slow canopy browser with a prehensile gripping tail whose hollow, translucent amber-and-ivory dorsal quills softly clatter like dry reed chimes as it climbs.",
             BehaviorProfile: new GuardianBehaviorProfile(
                 ForageWeight: 0.9,
                 DrinkFrequency: 0.8,
@@ -255,7 +255,7 @@ public static class GuardianCatalog
             EnergyMax: 130.0, BaseMetabolismRate: 0.012,
             PreferredDiets: Array.AsReadOnly(new[] { "fauna:small", "detritus" }),
             BaseColor: new Vec3(0.38, 0.44, 0.48), SecondaryColor: new Vec3(0.72, 0.66, 0.43),
-            Description: "A tall, still shoebill with a sculptural bill and two curling question-mark crest feathers.",
+            Description: "A tall, still shoebill with a sculptural keeled bill and 5 wispy silver-tipped crest plumes.",
             BehaviorProfile: new GuardianBehaviorProfile(ForageWeight: 0.9, DrinkFrequency: 1.3,
                 PlayThreshold: 0.85, BaskPriority: 0.5, DigAbility: 0.0, CuriosityBias: 0.5,
                 NocturnalBias: 0.2, CanSwim: true, CanClimbTrunk: false,

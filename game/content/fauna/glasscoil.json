@@ -4,7 +4,7 @@
   "medium": "aquatic",
   "guild": "aquatic_grazer_detritivore",
   "role": "Slow submerged-surface grazer of biofilm and fine detritus.",
-  "description": "A clear amber spiral shell rides above a dark muscular foot that rasps algae-like films from stones, wood and flooded stems.",
+  "description": "A clear amber spiral shell revealing glowing internal whorls rides above a pale celadon ruffled foot with golden-tipped tentacles, rasping algae-like films from stones, wood and flooded stems.",
   "habitat": {
     "moisture": {
       "optimum": 1,
@@ -87,9 +87,9 @@
   "visual": {
     "model": "snail",
     "baseColor": [
-      0.4,
-      0.3,
-      0.16
+      0.52,
+      0.66,
+      0.54
     ],
     "ornamentColor": [
       0.86,

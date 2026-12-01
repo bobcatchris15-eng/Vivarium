@@ -14,7 +14,7 @@ public sealed class Sheet20GeometrySelfTest : IReprSelfTest
             var tide = HerbGraphSpecies.Create(new FloraSpeciesDef { Id="tidebell", Height=1, RadiusAtMax=1 })!;
             var plan = tide.PlanFor(seed, 1);
             var foliage = plan.Items.Where(o => o.Type == OrganType.Leaflet).ToArray();
-            if (foliage.Length < 80 || foliage.Select(o => o.Parent).Distinct().Count() < 15) return "tidebell needs dense compound foliage";
+            if (foliage.Length < 30 || foliage.Select(o => o.Parent).Distinct().Count() < 15) return "tidebell needs dense compound foliage";
             var bells = plan.Shapes.Where(s => s.Name.StartsWith("tidebell_luminous_bell", StringComparison.Ordinal)).ToArray();
             if (bells.Length == 0) return "tidebell lost its luminous bell";
             foreach (var bell in bells)

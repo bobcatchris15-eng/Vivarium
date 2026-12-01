@@ -21,6 +21,7 @@ public sealed class DeadPlant
     public double Z { get; set; }
     public string Cause { get; set; } = "";
     public double AgeSinceDeath { get; set; }
+    public double AgeAtDeath { get; set; }
     public double OriginalBiomass { get; set; }
     public double RemainingBiomass { get; set; }
     public double OriginalRadius { get; set; }
@@ -87,6 +88,7 @@ public sealed class DeadFloraSystem
             X = f.X,
             Z = f.Z,
             Cause = cause,
+            AgeAtDeath = f.Age,
             OriginalBiomass = Math.Max(0, f.Biomass),
             RemainingBiomass = Math.Max(0, f.Biomass),
             OriginalRadius = Math.Max(sp.MinRadius, f.Radius(sp)),
@@ -106,6 +108,7 @@ public sealed class DeadFloraSystem
         foreach (var dead in _w.DeadFlora.Items)
         {
             var sp = _w.Content.FloraOrThrow(dead.SpeciesId);
+            double previousAge = dead.AgeSinceDeath;
             dead.AgeSinceDeath += dt;
             var times = StageTimes(sp);
             double a = dead.AgeSinceDeath;
@@ -119,15 +122,18 @@ public sealed class DeadFloraSystem
                 SetStage(dead, DeadPlantStage.AdvancedDecay,
                     (a - times.Standing - times.Collapse - times.Fallen) / times.Advanced);
 
-            double halfLife = (dead.Stage switch
-            {
-                DeadPlantStage.StandingDead => sp.IsTree ? 420 : sp.IsShrub ? 220 : 90,
-                DeadPlantStage.Collapsing => sp.IsTree ? 260 : sp.IsShrub ? 130 : 55,
-                DeadPlantStage.Fallen => sp.IsTree ? 190 : sp.IsShrub ? 95 : 32,
-                _ => sp.IsTree ? 48 : sp.IsShrub ? 28 : 10,
-            }) * (sp.PostLife?.DecayHalfLifeMultiplier ?? 1.0) * SimUnits.Day;
+            // Integrate each half-life over its own interval when a step crosses a stage boundary.
+            double collapseEnd = times.Standing + times.Collapse;
+            double fallenEnd = collapseEnd + times.Fallen;
+            double TimeIn(double start, double end) => Math.Max(0, Math.Min(a, end) - Math.Max(previousAge, start));
+            double exposure =
+                TimeIn(0, times.Standing) / (sp.IsTree ? 420 : sp.IsShrub ? 220 : 90) +
+                TimeIn(times.Standing, collapseEnd) / (sp.IsTree ? 260 : sp.IsShrub ? 130 : 55) +
+                TimeIn(collapseEnd, fallenEnd) / (sp.IsTree ? 190 : sp.IsShrub ? 95 : 32) +
+                TimeIn(fallenEnd, fallenEnd + times.Advanced) / (sp.IsTree ? 48 : sp.IsShrub ? 28 : 10);
+            exposure /= (sp.PostLife?.DecayHalfLifeMultiplier ?? 1.0) * SimUnits.Day;
 
-            double lost = dead.RemainingBiomass * (1 - Math.Exp(-Math.Log(2) / halfLife * dt));
+            double lost = dead.RemainingBiomass * (1 - Math.Exp(-Math.Log(2) * exposure));
             Transfer(dead, sp, lost);
             if (dead.Stage == DeadPlantStage.AdvancedDecay && dead.StageProgress >= 1)
             {

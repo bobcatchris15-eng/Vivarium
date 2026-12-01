@@ -64,6 +64,52 @@ public static partial class OrganismMeshes
                 }
             }
         }
+        // Scalloped translucent dorsal tail-fin crest along caudal spine (region 8, role 0)
+        const int finSteps = 48;
+        const int finH = 3;
+        var finTop = new List<Vec3>(finSteps + 1);
+        var finBase = new List<Vec3>(finSteps + 1);
+        for (int k = 0; k <= finSteps; k++)
+        {
+            double t = k / (double)finSteps;
+            double x = -0.22 - t * 0.62;
+            double yBase = 0.020;
+            for (int rIdx = 0; rIdx < rings.Count - 1; rIdx++)
+            {
+                if (rings[rIdx][0] >= x && rings[rIdx + 1][0] <= x)
+                {
+                    double u = (rings[rIdx][0] - x) / Math.Max(1e-6, rings[rIdx][0] - rings[rIdx + 1][0]);
+                    yBase = MathD.Lerp(rings[rIdx][1] + rings[rIdx][3], rings[rIdx + 1][1] + rings[rIdx + 1][3], u) - 0.004;
+                    break;
+                }
+            }
+            double scallop = 0.76 + 0.24 * Math.Abs(Math.Sin(t * Math.PI * 7.0));
+            double crestH = (0.024 + 0.010 * Math.Sin(Math.PI * Math.Pow(t, 0.72))) * Math.Sin(Math.PI * t) * scallop;
+            finBase.Add(new Vec3(x, yBase, 0));
+            finTop.Add(new Vec3(x, yBase + Math.Max(0.002, crestH), 0));
+        }
+        foreach (double side in new[] { -1.0, 1.0 })
+        {
+            int finStart = m.VertexCount;
+            for (int k = 0; k <= finSteps; k++)
+            {
+                double t = k / (double)finSteps;
+                for (int r = 0; r <= finH; r++)
+                {
+                    double f = r / (double)finH;
+                    var p = Vec3.Lerp(finBase[k], finTop[k], f);
+                    double halfThick = 0.0026 * (1.0 - 0.85 * f);
+                    m.AddVertex(new Vec3(p.X, p.Y, halfThick * side), new Vec3(0, 0, side), Body, 0, f, t, 8, 0);
+                }
+            }
+            for (int k = 0; k < finSteps; k++)
+                for (int r = 0; r < finH; r++)
+                {
+                    int a = finStart + k * (finH + 1) + r, b = a + finH + 1;
+                    if (side > 0) m.Indices.AddRange(new[] { a, a + 1, b, a + 1, b + 1, b });
+                    else m.Indices.AddRange(new[] { a, b, a + 1, a + 1, b, b + 1 });
+                }
+        }
         double lift=.002-m.Bounds().Min.Y;for(int i=0;i<m.VertexCount;i++)m.Positions[i*3+1]+=(float)lift;
         m.RecomputeNormals();
     }

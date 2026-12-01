@@ -24,13 +24,17 @@ public static partial class OrganismMeshes
         for (int i=shellFirst;i<m.VertexCount;i++)
         {
             var p=m.Position(i);
-            double groove=.0035*Math.Exp(-p.Z*p.Z/.000040)*Math.Clamp((p.Y-.20)/.09,0,1);
-            m.Positions[i*3+1]-=(float)groove;
+            double dorsalMask=Math.Clamp((p.Y-.19)/.09,0,1);
+            double groove=.0085*Math.Exp(-p.Z*p.Z/.000080)*dorsalMask;
+            double angle=Math.Atan2(Math.Abs(p.Z)/.207,Math.Max(.001,(p.Y-.171)/.161));
+            double stria=Math.Pow(Math.Max(0,Math.Cos((angle-.2225)/.185*Math.Tau)),4)*dorsalMask
+                *Math.Clamp((p.X+.39)/.06,0,1)*Math.Clamp((.18-p.X)/.06,0,1)*(1-Math.Exp(-p.Z*p.Z/.0003));
+            m.Positions[i*3+1]-=(float)(groove+.0020*stria);
         }
         BodySegment(m,new Vec3(-.070,.090,0),new Vec3(.31,.052,.184),16,28,(a,b)=>Region(a,b,3));
         BodySegment(m,new Vec3(.229,.161,0),new Vec3(.128,.102,.173),18,28,(a,b)=>Region(a,b,1));
         BodySegment(m,new Vec3(.347,.137,0),new Vec3(.047,.061,.103),12,20,(a,b)=>Region(a,b,3));
-        BodySegment(m,new Vec3(.399,.144,0),new Vec3(.087,.063,.102),16,24,(a,b)=>Region(a,b,1));
+        BodySegment(m,new Vec3(.399,.144,0),new Vec3(.087,.063,.102),16,24,(a,b)=>Region(a,b,a<.22?7:1));
         FaunaScutellum(m);
         // Shallow longitudinal elytral ribs follow the actual dome, rather
         // than a straight rod floating above it. Fine pits are shaded separately.
@@ -46,7 +50,7 @@ public static partial class OrganismMeshes
                     double r=Math.Sqrt(Math.Max(.01,1-u*u));
                     path.Add(new Vec3(-.105+.335*u,.171+.161*r*Math.Cos(angle),side*.207*r*Math.Sin(angle)));
                 }
-                Primitives.Tube(m,path,path.Select(_=>.0018).ToArray(),5,(i,v)=>Region(i/20.0,v,1));
+                Primitives.Tube(m,path,path.Select(_=>.0023).ToArray(),5,(i,v)=>Region(i/20.0,v,1));
             }
             BodySegment(m,new Vec3(.423,.169,.083*side),new Vec3(.031,.027,.023),16,24,(a,b)=>Region(a,b,2));
             var antennaRoot=new Vec3(.450,.157,.059*side);
@@ -64,7 +68,7 @@ public static partial class OrganismMeshes
             // inner edge and no disconnected horn-like antenna roots.
             var mouth=new Vec3(.457,.123,.037*side);
             DetailedTube(m,mouth,new[]{mouth,new Vec3(.486,.118,.036*side),new Vec3(.496,.116,.016*side)},
-                new[]{.012,.008,.002},region:3,role:4,sides:8);
+                new[]{.012,.008,.002},region:7,role:4,sides:8);
             for(int leg=0;leg<3;leg++)
             {
                 double x=.24-leg*.16,sweep=(leg-1)*.11;

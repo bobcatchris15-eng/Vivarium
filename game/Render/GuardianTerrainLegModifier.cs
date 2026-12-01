@@ -61,7 +61,8 @@ public partial class GuardianTerrainLegModifier : SkeletonModifier3D
                     var c = transform * skeleton.GetBoneGlobalPose(paw).Origin;
                     var rest = transform * skeleton.GetBoneGlobalRest(paw).Origin;
                     swings[paw] = Math.Max(0, c.Y - rest.Y);
-                    float targetY = Renderer.SupportHeight(c) + Math.Max(.01f, rest.Y - Renderer.GlobalPosition.Y) + swings[paw];
+                    float soleRest = Math.Max(.01f, Renderer.GlobalBasis.Y.Normalized().Dot(rest - Renderer.GlobalPosition));
+                    float targetY = Renderer.SupportHeight(c) + soleRest + swings[paw];
                     var currentSkin = Renderer.SkinContact?.Evaluate(skeleton.GetBoneName(paw).ToString(), Renderer.SupportHeight);
                     if (currentSkin.HasValue && currentSkin.Value.Valid)
                         targetY = c.Y + swings[paw] + .001f - currentSkin.Value.Minimum;
@@ -77,7 +78,8 @@ public partial class GuardianTerrainLegModifier : SkeletonModifier3D
             var c = transform * skeleton.GetBoneGlobalPose(foot).Origin;
             var rest = transform * skeleton.GetBoneGlobalRest(foot).Origin;
             swings[foot] = Math.Max(0, c.Y - rest.Y);
-            float targetY = Renderer.SupportHeight(c) + Math.Max(.01f, rest.Y - Renderer.GlobalPosition.Y) + swings[foot];
+            float soleRest = Math.Max(.01f, Renderer.GlobalBasis.Y.Normalized().Dot(rest - Renderer.GlobalPosition));
+            float targetY = Renderer.SupportHeight(c) + soleRest + swings[foot];
             var currentSkin = Renderer.SkinContact?.Evaluate(skeleton.GetBoneName(foot).ToString(), Renderer.SupportHeight);
             if (currentSkin.HasValue && currentSkin.Value.Valid)
                 targetY = c.Y + swings[foot] + .001f - currentSkin.Value.Minimum;
@@ -160,7 +162,7 @@ public partial class GuardianTerrainLegModifier : SkeletonModifier3D
                     var cPose = transform * skeleton.GetBoneGlobalPose(paw);
                     var a = aPose.Origin; var c = cPose.Origin;
                     var restFoot = transform * skeleton.GetBoneGlobalRest(paw).Origin;
-                    float sole = Math.Max(.01f, restFoot.Y - Renderer.GlobalPosition.Y);
+                    float sole = Math.Max(.01f, Renderer.GlobalBasis.Y.Normalized().Dot(restFoot - Renderer.GlobalPosition));
                     float swing = swings.GetValueOrDefault(paw);
                     var target = c; target.Y = Renderer.SupportHeight(c) + sole + swing;
                     float segLen = a.DistanceTo(c);
@@ -225,7 +227,7 @@ public partial class GuardianTerrainLegModifier : SkeletonModifier3D
                         {
                             MaximumSkinFootPenetration = Math.Max(MaximumSkinFootPenetration, -skin.Minimum);
                             MaximumReachError = Math.Max(MaximumReachError, reached.DistanceTo(target));
-                            MaximumSolePenetration = Math.Max(MaximumSolePenetration, Renderer.SupportHeight(reached) + sole - reached.Y);
+                            MaximumSolePenetration = Math.Max(MaximumSolePenetration, Math.Max(-skin.Minimum, Renderer.SupportHeight(reached) - reached.Y));
                             if (swing < .003f) MaximumStanceFootGap = Math.Max(MaximumStanceFootGap, skin.Minimum);
                             if (swing < .003f && _previousFeet.TryGetValue(paw, out var previous))
                                 MaximumStanceFootTravel = Math.Max(MaximumStanceFootTravel,
@@ -244,16 +246,20 @@ public partial class GuardianTerrainLegModifier : SkeletonModifier3D
             var cPose = transform * skeleton.GetBoneGlobalPose(foot);
             var a = aPose.Origin; var b = bPose.Origin; var c = cPose.Origin;
             var restFoot = transform * skeleton.GetBoneGlobalRest(foot).Origin;
-            float sole = Math.Max(.01f, restFoot.Y - Renderer.GlobalPosition.Y);
+            float sole = Math.Max(.01f, Renderer.GlobalBasis.Y.Normalized().Dot(restFoot - Renderer.GlobalPosition));
             float swing = swings.GetValueOrDefault(foot);
             var target = c; target.Y = Renderer.SupportHeight(c) + sole + swing;
             float first = a.DistanceTo(b), second = b.DistanceTo(c);
             int mid = skeleton.GetBoneParent(foot);
             bool hasMid = mid != lower && mid >= 0;
+            Transform3D midPose0 = default;
+            float midFraction = 0.8f;
             if (hasMid)
             {
-                var m = transform * skeleton.GetBoneGlobalPose(mid).Origin;
+                midPose0 = transform * skeleton.GetBoneGlobalPose(mid);
+                var m = midPose0.Origin;
                 second = b.DistanceTo(m) + m.DistanceTo(c);
+                midFraction = second > 1e-5f ? Math.Clamp(b.DistanceTo(m) / second, 0f, 1f) : 0.8f;
             }
             if (Renderer.UseLocalFootholds)
             {
@@ -281,7 +287,7 @@ public partial class GuardianTerrainLegModifier : SkeletonModifier3D
                         new Vector2(target.X-original.X,target.Z-original.Z).Length());
                 }
             }
-            var aBasis = aPose.Basis; var bBasis = bPose.Basis; var cBasis = cPose.Basis;
+            var aBasis = aPose.Basis; var bBasis = bPose.Basis; var cBasis = cPose.Basis; var midBasis = midPose0.Basis;
             const int maximumFits = 8;
             for (int fit = 0; fit < maximumFits; fit++)
             {
@@ -305,11 +311,9 @@ public partial class GuardianTerrainLegModifier : SkeletonModifier3D
             skeleton.SetBoneGlobalPose(lower, inverse * bPose);
             if (hasMid)
             {
-                var midPose = transform * skeleton.GetBoneGlobalPose(mid);
-                float origDist = b.DistanceTo(c);
-                float t = origDist > 1e-5f ? Math.Clamp(b.DistanceTo(midPose.Origin) / origDist, 0f, 1f) : 0.8f;
-                midPose.Origin = knee.Lerp(reached, t);
-                midPose.Basis = Align(c - b, reached - knee) * midPose.Basis;
+                var midPose = midPose0;
+                midPose.Origin = knee.Lerp(reached, midFraction);
+                midPose.Basis = Align(c - b, reached - knee) * midBasis;
                 skeleton.SetBoneGlobalPose(mid, inverse * midPose);
             }
             skeleton.SetBoneGlobalPose(foot, inverse * cPose);
@@ -326,7 +330,7 @@ public partial class GuardianTerrainLegModifier : SkeletonModifier3D
             {
                 MaximumSkinFootPenetration = Math.Max(MaximumSkinFootPenetration, -skin.Minimum);
                 MaximumReachError = Math.Max(MaximumReachError, reached.DistanceTo(target));
-                MaximumSolePenetration = Math.Max(MaximumSolePenetration, Renderer.SupportHeight(reached) + sole - reached.Y);
+                MaximumSolePenetration = Math.Max(MaximumSolePenetration, Math.Max(-skin.Minimum, Renderer.SupportHeight(reached) - reached.Y));
                 if (swing < .003f) MaximumStanceFootGap = Math.Max(MaximumStanceFootGap, skin.Minimum);
                 if (swing < .003f && _previousFeet.TryGetValue(foot, out var previous))
                     MaximumStanceFootTravel = Math.Max(MaximumStanceFootTravel,

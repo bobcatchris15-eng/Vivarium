@@ -14,10 +14,11 @@ public static partial class OrganismMeshes
         for (int i = 0; i <= samples; i++)
         {
             double t = i / (double)samples;
-            double taper = Math.Pow(Math.Sin(Math.PI * t), .30);
+            double taperExp = t < 0.25 ? 0.54 : 0.30;
+            double taper = Math.Pow(Math.Sin(Math.PI * t), taperExp);
             double collar = Smooth(.18, .22, t) * (1 - Smooth(.32, .36, t));
             double annulus = Math.Pow(.5 + .5 * Math.Cos(t * Math.Tau * 60), 6);
-            double r = (.003 + .039 * taper) * (1 + .16 * collar) * (1 - .026 * annulus * (1 - collar));
+            double r = (.0012 + .039 * taper) * (1 + .16 * collar) * (1 - .026 * annulus * (1 - collar));
             for (int j = 0; j <= sides; j++)
             {
                 double angle = Math.Tau * j / sides;
@@ -36,7 +37,7 @@ public static partial class OrganismMeshes
         foreach (int i in new[] { 0, samples })
         {
             int centre = m.VertexCount;
-            m.AddVertex(new Vec3(.51 - i / (double)samples * 1.02, .005, 0), Vec3.Up, Body, 0, i == 0 ? 1 : 0, .5, 1, 0);
+            m.AddVertex(new Vec3(.51 - i / (double)samples * 1.02, .0032, 0), Vec3.Up, Body, 0, i == 0 ? 1 : 0, .5, 1, 0);
             for (int j = 0; j < sides; j++)
             {
                 int a = first + i * (sides + 1) + j;

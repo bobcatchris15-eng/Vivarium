@@ -4,7 +4,7 @@
   "medium": "terrestrial",
   "guild": "predator",
   "role": "Long-legged surface predator of minute litter and flying arthropods.",
-  "description": "A compact copper body rides on eight filamentous legs, stepping over moss and litter while probing for moving prey.",
+  "description": "A compact hammered-copper body with forward micro-pincers and a twin-horned ocular turret rides on eight filamentous legs, stepping over moss and litter while probing for moving prey.",
   "habitat": {
     "moisture": {
       "optimum": 0.48,
@@ -91,14 +91,14 @@
   "visual": {
     "model": "harvestman",
     "baseColor": [
-      0.3,
-      0.18,
-      0.11
+      0.58,
+      0.28,
+      0.12
     ],
     "ornamentColor": [
-      0.68,
-      0.43,
-      0.22
+      0.86,
+      0.62,
+      0.34
     ],
     "animation": {
       "family": "walk",

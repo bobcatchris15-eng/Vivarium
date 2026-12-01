@@ -25,14 +25,12 @@ public sealed class Sheet19GeometrySelfTest : IReprSelfTest
             }
             var swan = HerbGraphSpecies.Create(new FloraSpeciesDef { Id="swanfrond", Height=1, RadiusAtMax=1 })!;
             var sw = swan.PlanFor(seed, 1);
-            var leaves = sw.Items.Where(o => o.IsBlade && sw.Shapes[o.ShapeId].Name == "swanfrond_shrub_leaf").ToArray();
-            var pinnae = sw.Items.Where(o => o.IsBlade && sw.Shapes[o.ShapeId].Name == "swanfrond_pinna").ToArray();
-            if (leaves.Length < 20 || pinnae.Length < 20) return "swanfrond needs dense shrub foliage and a pinnate frond";
-            var parents = pinnae.Select(o => o.Parent).Distinct().Select(i => sw.Items[i]).ToArray();
-            if (parents.Length != 3 || parents.Count(o => o.Parent >= 0 && parents.Contains(sw.Items[o.Parent])) != 2)
-                return "swanfrond needs one continuous three-section frond";
-            var tip = parents.OrderByDescending(o => o.Order).First();
-            if (tip.T1.Y >= 0) return "swanfrond frond tip must arch downward";
+            var fronds = sw.Items.Where(o => o.IsBlade && sw.Shapes[o.ShapeId].Name == "swanfrond_frond").ToArray();
+            var frondShape = sw.Shapes.FirstOrDefault(s => s.Name == "swanfrond_frond");
+            if (frondShape == null || frondShape.SurfaceForm != OrganSurfaceForm.FrondCard || frondShape.MidribCurl <= 0.1f || fronds.Length < 10)
+                return "swanfrond needs a dense rosette of arching FrondCard fronds";
+            if (fronds.Any(o => (o.P1 - o.P0).Length < 0.05 || double.IsNaN(o.P1.Y)) || fronds.Select(o => o.Parent).Distinct().Count() < 10)
+                return "swanfrond fronds must bind cleanly to distinct stipe tips";
             var moss = CryptogamGraphSpecies.Create(new FloraSpeciesDef { Id="stoneknot_moss", Height=1, RadiusAtMax=1 })!;
             var mp = moss.PlanFor(seed, 1);
             var mat = mp.Items.Where(o => o.IsFlat && mp.Shapes[o.ShapeId].Name == "stoneknot_moss_colony_understory").ToArray();

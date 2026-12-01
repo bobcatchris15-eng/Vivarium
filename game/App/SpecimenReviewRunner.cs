@@ -31,6 +31,7 @@ public static class SpecimenReviewRunner
         public double radius { get; set; }
         public bool coverage { get; set; }
         public bool published { get; set; }
+        public int tris { get; set; }
         public List<ImageRec> images { get; set; } = new();
     }
 
@@ -325,7 +326,27 @@ public static class SpecimenReviewRunner
                 if (pool.Count == 0) throw new InvalidOperationException($"No candidate cell for fauna {id}.");
                 Vec2 cell = pool[0];
                 foreach (var c in pool)
-                    if (IsClearOfTrunkProps(world, c, 1.0)) { cell = c; break; }
+                {
+                    if (!IsClearOfTrunkProps(world, c, 1.0)) continue;
+                    if (!aquatic && !slope)
+                    {
+                        double h0 = world.Terrain.Height(c);
+                        bool flatClearing = true;
+                        for (int k = 0; k < 4; k++)
+                        {
+                            double ang = k * Math.PI * 0.5;
+                            var probe = new Vec2(c.X + 0.35 * Math.Cos(ang), c.Z + 0.35 * Math.Sin(ang));
+                            if (Math.Abs(world.Terrain.Height(probe) - h0) >= 0.04)
+                            {
+                                flatClearing = false;
+                                break;
+                            }
+                        }
+                        if (!flatClearing) continue;
+                    }
+                    cell = c;
+                    break;
+                }
 
                 var f = world.FaunaSystem.CreateFounder(sp, cell, 0.5);
                 foreach (var child in session.Fauna.GetChildren())
@@ -339,10 +360,11 @@ public static class SpecimenReviewRunner
                 double closeDist = Math.Max(1.8 * scale, 0.12);
                 double mediumDist = Math.Max(6.0 * scale, 0.4);
                 double slopeDeg = SlopeDeg(world, cell);
+                int triCount = Vivarium.Sim.Geometry.OrganismMeshes.Fauna(sp).TriangleCount;
                 var rec = new SpecimenRec
                 {
                     id = id, name = sp.Name, kind = "fauna", stage = "adult", slope_mode = slope, slope_deg = Math.Round(slopeDeg, 1),
-                    position = new[] { cell.X, cell.Z }, height = scale, radius = scale * 0.5, coverage = false, published = true,
+                    position = new[] { cell.X, cell.Z }, height = scale, radius = scale * 0.5, coverage = false, published = true, tris = triCount,
                 };
 
                 async Task Follow(double dist, double elevation, string file, string shot, double tOffset)
@@ -353,6 +375,8 @@ public static class SpecimenReviewRunner
                         var pos = session.Fauna.DisplayPosition(f.Id);
                         target = pos + new Vector3(0, (float)(0.4 * scale), 0);
                         eye = EyeFromAzimuthElevation(target, azimuth, elevation, dist);
+                        float minEyeY = (float)world.Terrain.Height(new Vec2(eye.X, eye.Z)) + 0.04f;
+                        if (eye.Y < minEyeY) eye.Y = minEyeY;
                         session.CameraRig.LookAtPoint(eye, target);
                         await main.ToSignal(main.GetTree(), SceneTree.SignalName.ProcessFrame);
                     }
@@ -363,12 +387,12 @@ public static class SpecimenReviewRunner
 
                 string stem = $"{fileIndex:00}_{id}";
                 var clock = Stopwatch.StartNew();
-                await Follow(closeDist, 18.0, $"{stem}_close_a{slopeSuffix}.png", "close", 0.0);
+                await Follow(closeDist, 24.0, $"{stem}_close_a{slopeSuffix}.png", "close", 0.0);
                 // second close frame ~0.5 s later in wall time (sim runs unpaused) for motion/joint comparison
                 while (clock.Elapsed.TotalSeconds < 0.5 + 0.0) await WaitFrames(main, 1);
                 double t1 = clock.Elapsed.TotalSeconds;
-                await Follow(closeDist, 18.0, $"{stem}_close_b{slopeSuffix}.png", "close", Math.Round(t1, 2));
-                await Follow(mediumDist, 20.0, $"{stem}_medium{slopeSuffix}.png", "medium", Math.Round(clock.Elapsed.TotalSeconds, 2));
+                await Follow(closeDist, 24.0, $"{stem}_close_b{slopeSuffix}.png", "close", Math.Round(t1, 2));
+                await Follow(mediumDist, 24.0, $"{stem}_medium{slopeSuffix}.png", "medium", Math.Round(clock.Elapsed.TotalSeconds, 2));
                 records.Add(rec);
                 fileIndex++;
                 world.FaunaSystem.Kill(f, "specimen-review");

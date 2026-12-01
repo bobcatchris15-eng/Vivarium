@@ -146,6 +146,7 @@ public abstract class PlanGenerator : IPlantGenerator
         var mx = new Vec3(double.MinValue, double.MinValue, double.MinValue);
         foreach (var o in d.Organs)
         {
+            if (d.Decay > 0 && (o.Flags & OrganFlags.Hidden) != 0) continue;
             double rad = Math.Max(o.RadiusStart, o.RadiusEnd);
             foreach (var p in new[] { o.Start, o.End })
             {
@@ -162,7 +163,7 @@ public abstract class PlanGenerator : IPlantGenerator
                 wood += Math.PI * rm * rm * len;
             }
         }
-        if (d.Organs.Length == 0)
+        if (mn.X == double.MaxValue)
         {
             mn = Vec3.Zero;
             mx = Vec3.Zero;

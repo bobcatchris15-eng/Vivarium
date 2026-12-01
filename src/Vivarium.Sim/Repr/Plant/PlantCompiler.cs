@@ -108,6 +108,8 @@ public static partial class PlantCompiler
     public static MeshData BuildShapeMesh(OrganShape s, int detail)
     {
         detail = Math.Clamp(detail, 0, 2);
+        if (s.Name == "rainshield_leaf") return BuildRainshieldBlade(s, detail);
+        if (s.SurfaceForm.IsFolCard()) return BuildFolCard(s, detail);
         if(s.SurfaceForm == OrganSurfaceForm.Lamina) return BuildLamina(s,detail);
         if(s.SurfaceForm != OrganSurfaceForm.Auto) return BuildRadialSurface(s,detail);
         return s.Type switch
@@ -140,10 +142,10 @@ public static partial class PlantCompiler
                     A[0, 0] * pv.X + A[0, 1] * pv.Y + A[0, 2] * pv.Z + f.M03,
                     A[1, 0] * pv.X + A[1, 1] * pv.Y + A[1, 2] * pv.Z + f.M13,
                     A[2, 0] * pv.X + A[2, 1] * pv.Y + A[2, 2] * pv.Z + f.M23);
-                var n = new Vec3(
+                var n = PlantMath.SafeNormal(new Vec3(
                     C[0, 0] * nv.X + C[0, 1] * nv.Y + C[0, 2] * nv.Z,
                     C[1, 0] * nv.X + C[1, 1] * nv.Y + C[1, 2] * nv.Z,
-                    C[2, 0] * nv.X + C[2, 1] * nv.Y + C[2, 2] * nv.Z).Normalized();
+                    C[2, 0] * nv.X + C[2, 1] * nv.Y + C[2, 2] * nv.Z), Vec3.Up);
                 m.AddVertex(q, n, sm.Colors[v * 4], sm.Colors[v * 4 + 1], sm.Colors[v * 4 + 2], sm.Colors[v * 4 + 3],
                     sm.UV[v * 2], sm.UV[v * 2 + 1], sm.UV2[v * 2], sm.UV2[v * 2 + 1]);
             }
@@ -166,23 +168,32 @@ public static partial class PlantCompiler
         var x = y.Cross(z);
         double rs = Math.Max(o.RadiusStart, 1e-6);
         double sx, sy;
-        bool lamina = s.SurfaceForm == OrganSurfaceForm.Lamina || s.SurfaceForm == OrganSurfaceForm.Auto
-            && o.Type is not (OrganType.Flower or OrganType.Fruit);
-        if (!lamina)
+        bool isLamina = s.SurfaceForm == OrganSurfaceForm.Lamina
+            || (s.SurfaceForm == OrganSurfaceForm.Auto && s.Type is not (OrganType.Flower or OrganType.Fruit));
+        bool isFolCard = s.SurfaceForm.IsFolCard();
+        if (isFolCard)
         {
-            sx = sy = rs / 0.5;   // bell unit mouth radius is 0.5
+            sx = 2.0 * rs;
+            sy = len;
         }
-        else
+        else if (isLamina)
         {
             sx = rs / ProfileMax(s);
             sy = len;   // unit-shape Y (midrib arc, cupping, ridge) is in unit-length space, so it scales with length like Z
         }
+        else
+        {
+            sx = sy = rs / 0.5;   // bell unit mouth radius is 0.5
+        }
         var zl = z * len;
+        double startY = s.Name.StartsWith("pondstars_star_", StringComparison.Ordinal)
+            ? Math.Max(o.Start.Y, 0.009 + 0.025 * sy)
+            : o.Start.Y;
         return new OrganInstance
         {
             ShapeId = o.ShapeId,
             M00 = (float)(x.X * sx), M01 = (float)(y.X * sy), M02 = (float)zl.X, M03 = (float)o.Start.X,
-            M10 = (float)(x.Y * sx), M11 = (float)(y.Y * sy), M12 = (float)zl.Y, M13 = (float)o.Start.Y,
+            M10 = (float)(x.Y * sx), M11 = (float)(y.Y * sy), M12 = (float)zl.Y, M13 = (float)startY,
             M20 = (float)(x.Z * sx), M21 = (float)(y.Z * sy), M22 = (float)zl.Z, M23 = (float)o.Start.Z,
             Seed = o.Seed, Maturity = o.Maturity, Health = o.Health,
         };
@@ -208,7 +219,7 @@ public static partial class PlantCompiler
     private static double[] WoodRgb(Tissue tissue, ushort order) => tissue switch
     {
         Tissue.Fungal => new[] { 0.64, 0.55, 0.41 },
-        Tissue.PaleFungal => new[] { 0.72, 0.82, 0.86 },
+        Tissue.PaleFungal => new[] { 0.86, 0.83, 0.75 },
         Tissue.Green => new[] { 0.22, 0.36, 0.22 },
         Tissue.Bark => new[] { 0.28, 0.24, 0.20 },
         Tissue.RootBark => new[] { 0.30, 0.26, 0.20 },
@@ -231,6 +242,7 @@ public static partial class PlantCompiler
 
         double rs = o.RadiusStart;
         bool continuous=(o.Flags&OrganFlags.Continuous)!=0;
+        bool rainshield = p.SpeciesId == "rainshield";
         bool gnarled = o.AxisGnarling > 0 && (o.Flags & OrganFlags.Hollow) == 0;
         double gnarl = gnarled ? Math.Clamp(o.AxisGnarling, 0, 1) : 0;
         bool rootFlare = o.Parent < 0 && o.Tissue == Tissue.Wood && p.SpeciesId is
@@ -257,11 +269,13 @@ public static partial class PlantCompiler
         int nRad = WoodSides(rs, detail);
         if(continuous)nRad=detail==0?20:detail==1?12:8;
         else if(gnarled)nRad=Math.Max(nRad, detail==0?20:detail==1?12:8);
+        if (rainshield) nRad = Math.Max(nRad, detail == 0 ? 20 : detail == 1 ? 15 : 10);
         double maxBend = detail == 0 ? 12.0 : detail == 1 ? 24.0 : 45.0;
         double bend = TotalBendDeg(p0, t0, p1, t1);
         // Minimum 2 length segments for axes longer than 4 cm (8 cm at detail 1); short straight stubs and petioles use 1.
         int minSeg = detail == 2 ? 1 : len > (detail == 0 ? 0.04 : 0.08) ? 2 : 1;
         int nSeg = Math.Clamp((int)Math.Ceiling(bend / maxBend), minSeg, detail == 0 ? 24 : 12);
+        if (rainshield) nSeg = Math.Max(nSeg, detail == 0 ? 12 : detail == 1 ? 8 : 5);
         if(continuous)nSeg=Math.Max(nSeg,6);
         if(gnarled)nSeg=Math.Max(nSeg, detail==0?24:detail==1?16:12);
 
@@ -356,6 +370,16 @@ public static partial class PlantCompiler
                     var circum=-nk*Math.Sin(th)+bk*Math.Cos(th);
                     normal=PlantMath.SafeNormal(dv-circum*(dTheta/factor)-tN*(slope*factor+sm.R*dAxis),dv);
                 }
+                double striation = 1;
+                if (rainshield)
+                {
+                    // Broad flutes catch the light and the living-stem shader adds finer fibers in the same UV frame.
+                    double phase = 5 * th + .36 * Math.Sin(3 * designS + (o.Seed % 31) * .2);
+                    factor = 1 + .055 * Math.Cos(phase);
+                    var circum = -nk * Math.Sin(th) + bk * Math.Cos(th);
+                    normal = PlantMath.SafeNormal(normal + circum * (.275 * Math.Sin(phase) / factor), dv);
+                    striation = .93 + .07 * Math.Cos(phase);
+                }
                 if (rootFlare && sm.D < flareLength)
                 {
                     double v = Math.Clamp(1-sm.D/flareLength,0,1);
@@ -371,7 +395,7 @@ public static partial class PlantCompiler
                     int v=rings[k][j];normal=PlantMath.SafeNormal(m.NormalAt(v)+normal,normal);
                     m.Normals[v*3]=(float)normal.X;m.Normals[v*3+1]=(float)normal.Y;m.Normals[v*3+2]=(float)normal.Z;
                 }
-                else rings[k][j] = m.AddVertex(sm.P + dv * (sm.R * factor), normal, rgb[0], rgb[1], rgb[2], 1,
+                else rings[k][j] = m.AddVertex(sm.P + dv * (sm.R * factor), normal, rgb[0] * striation, rgb[1] * striation, rgb[2] * striation, 1,
                     sm.D+uvOffset+(gnarled?GnarlUv(designS,th,o.Seed,gnarl)*len:0), j / (double)nRad, u2x, 0);
             }
             bool windowSpan = window && k > 0 && samples[k-1].D / len >= .20 - 1e-7 && sm.D / len <= .78 + 1e-7;
@@ -617,11 +641,11 @@ public static partial class PlantCompiler
         double th = Math.Tau * j / nRad;
         if (!window || (j != 1 && j != nRad - 1) || s < .20 - 1e-7 || s > .78 + 1e-7) return th;
         double t = Math.Clamp((s - .20) / .58, 0, 1);
-        // Peak width stays below the next ring vertex (2 sectors) so the lip never folds.
-        double width = .25 + 1.45 * Math.Pow(Math.Sin(Math.PI * t), .8);
+        // Peak width stays below the next ring vertex (2 sectors) and caps low-detail wrapping.
+        double width = .44 + 1.18 * Math.Pow(Math.Sin(Math.PI * t), .85);
         // Slight asymmetry keeps the scar from reading as a machined oval.
         if (j == 1) width *= .92 + .08 * t;
-        double edge = Math.Tau / nRad * width;
+        double edge = Math.Min(Math.Tau / nRad * width, 2.20);
         return j == 1 ? edge : Math.Tau - edge;
     }
 
@@ -691,6 +715,65 @@ public static partial class PlantCompiler
     /// Always above 0.5 so leaf.gdshader's nonleaf test (COLOR.a > 0.5) is unaffected.</summary>
     private static double ShapeRoughAlpha(OrganShape s) => 0.55 + 0.44 * Math.Clamp((double)s.Roughness, 0.0, 1.0);
 
+    private static MeshData BuildRainshieldBlade(OrganShape shape, int detail)
+    {
+        var mesh = new MeshData();
+        int rays = detail == 0 ? 60 : detail == 1 ? 30 : 20;
+        int rings = detail == 0 ? 8 : detail == 1 ? 5 : 3;
+        var green = EncRgb(shape.ColorAdaxial);
+        double roughness = ShapeRoughAlpha(shape);
+        // Tip, sinus, lateral lobe, shoulder, and the short heel behind the petiole.
+        double[] outline = { 1, .48, .78, .54, .30, .22 };
+
+        (Vec3 Position, double Vein) Surface(double radial, double angle)
+        {
+            double sample = Math.Abs(Math.IEEERemainder(angle, Math.Tau)) * (5 / Math.PI);
+            int section = Math.Min(4, (int)sample);
+            double blend = .5 - .5 * Math.Cos((sample - section) * Math.PI);
+            double r = (outline[section] + (outline[section + 1] - outline[section]) * blend) * radial;
+            double primary = Math.Min(sample, Math.Abs(sample - 2));
+            double vein = Math.Exp(-16 * primary * primary);
+            double z = r * Math.Cos(angle);
+            double x = .68 * r * Math.Sin(angle);
+            double crown = .15 * r - .36 * r * r;
+            double folds = .075 * r * vein;
+            double margin = .013 * Math.Pow(radial, 3) * Math.Sin(9 * angle + .65);
+            return (new Vec3(x, crown + folds + margin, z), vein);
+        }
+
+        mesh.AddVertex(Vec3.Zero, Vec3.Up, green[0], green[1], green[2], roughness, .22 / 1.22, .5, 0, 1);
+        for (int i = 1; i <= rings; i++)
+        {
+            double r = i / (double)rings;
+            for (int j = 0; j < rays; j++)
+            {
+                double angle = j * Math.Tau / rays;
+                var (pos, vein) = Surface(r, angle);
+                const double eps = .001;
+                var along = Surface(r + eps, angle).Position - Surface(r - eps, angle).Position;
+                var across = Surface(r, angle + eps).Position - Surface(r, angle - eps).Position;
+                var normal = PlantMath.SafeNormal(along.Cross(across), Vec3.Up);
+                double tint = .89 + .16 * vein + .08 * Math.Cos(9 * angle + 9 * r) * r;
+                mesh.AddVertex(pos, normal, green[0] * tint, green[1] * tint, green[2] * tint,
+                    roughness, (pos.Z + .22) / 1.22, .5 + pos.X * .83, 0, 1);
+            }
+        }
+
+        for (int j = 0; j < rays; j++)
+        {
+            int next = (j + 1) % rays;
+            mesh.AddTriangle(0, 1 + next, 1 + j);
+            for (int i = 1; i < rings; i++)
+            {
+                int inner = 1 + (i - 1) * rays;
+                int outer = inner + rays;
+                mesh.AddTriangle(inner + j, inner + next, outer + j);
+                mesh.AddTriangle(inner + next, outer + next, outer + j);
+            }
+        }
+        return mesh;
+    }
+
     private static MeshData BuildLamina(OrganShape s, int detail)
     {
         var m = new MeshData();
@@ -698,8 +781,7 @@ public static partial class PlantCompiler
         // two-span far blade flattened curved fern pinnae into angular plates.
         int L = s.PairedLaminaApertures ? Math.Max(2, s.LobeCount) * (detail == 0 ? 6 : detail == 1 ? 4 : 2) : detail == 0 ? 18 : detail == 1 ? 8 : 4;
         if (s.Name is "quillsedge_curled_blade" or "streamribbon_twining_leaf" && detail == 2) L = 8;
-        if (s.Name == "rainshield_leaf") L = detail == 0 ? 32 : detail == 1 ? 24 : 16;
-        int W = s.PairedLaminaApertures ? 8 : detail == 2 ? 2 : 4;
+        int W = s.PairedLaminaApertures ? 8 : detail == 2 ? 2 : detail == 1 ? 4 : (s.BasalLobeLength > 0 ? 8 : 6);
         double pmax = ProfileMax(s);
         var cA = EncRgb(s.ColorAdaxial);
         var cB = EncRgb(s.ColorAbaxial);
@@ -730,7 +812,6 @@ public static partial class PlantCompiler
                 pw = (2*f*f*f - 3*f*f + 1)*widths[a] + (f*f*f - 2*f*f + f)*m0
                     + (-2*f*f*f + 3*f*f)*widths[a + 1] + (f*f*f - f*f)*m1;
             }
-            if (s.Name == "rainshield_leaf") pw *= 1 - .16 * (.5 + .5 * Math.Cos(4 * Math.Tau * t));
             if (s.PairedLaminaApertures)
             {
                 double wave = 0.5 - 0.5 * Math.Cos(LobePhase(s, t));
@@ -761,6 +842,8 @@ public static partial class PlantCompiler
                 // shoulders extend behind that notch as connected, pointed lobes.
                 double basalLobe = Math.Clamp(s.BasalLobeLength,0,.7f)
                     * Math.Pow(Math.Max(0,1-t/.32),2) * frac * frac;
+                if (s.Name == "barbarrow_leaf")
+                    xr *= 1.0 + 0.38 * Math.Pow(Math.Max(0, 1.0 - t / .30), 2) * frac * frac;
                 double weave = s.Name == "streamribbon_twining_leaf" ? .65 * Math.Sin(Math.Tau * t) * Math.Sin(Math.PI*t) : 0;
                 // A recessed centre-tip notch splits the apex into two apical lobes
                 // (ginkgo fans): the midrib region recedes over the last TipNotchDepth
@@ -824,9 +907,10 @@ public static partial class PlantCompiler
     private static MeshData BuildBell(OrganShape s, int detail, bool ellipsoid)
     {
         var m = new MeshData();
-        int R = detail == 0 && !ellipsoid ? 10 : detail == 0 ? 8 : detail == 1 ? 6 : 4;
-        int G = detail == 0 && !ellipsoid ? 7 : detail == 0 ? 5 : detail == 1 ? 3 : 2;
+        int R = detail == 0 && !ellipsoid ? 15 : detail == 0 ? 8 : detail == 1 ? 6 : 4;
+        int G = detail == 0 && !ellipsoid ? 9 : detail == 0 ? 5 : detail == 1 ? 3 : 2;
         var cA = EncRgb(s.ColorAdaxial);
+        var cB = EncRgb(s.ColorAbaxial);
         double u2x = ellipsoid ? .75 : 1.45, u2y = ellipsoid ? 0 : 0.92;
         var ids = new int[G + 1, R];
         for (int k = 0; k <= G; k++)
@@ -834,14 +918,20 @@ public static partial class PlantCompiler
             double z = k / (double)G;
             double r = ellipsoid
                 ? Math.Max(0.02, 0.5 * Math.Sin(Math.PI * z))
-                : 0.5 * (0.25 + 0.55 * Math.Pow(z, 0.8) + 0.20 * Math.Pow(z, 6));
+                : 0.5 * (0.24 + 0.54 * Math.Pow(z, 0.8) + 0.22 * Math.Pow(z, 5));
+            double cleftT = Math.Clamp((z - 0.55) / 0.45, 0.0, 1.0);
+            double throatLum = ellipsoid ? 1.0 : (0.72 + 0.28 * Math.Pow(z, 0.7));
             for (int j = 0; j < R; j++)
             {
                 double th = Math.Tau * j / R;
-                double lobe = !ellipsoid && detail == 0 ? Math.Pow(z, 5) * Math.Cos(5 * th) : 0;
-                double scallop = 1 + 0.06 * lobe;
-                var pos = new Vec3(r * scallop * Math.Cos(th), r * scallop * Math.Sin(th), z + 0.025 * lobe);
-                var col = Mix(cA, EncRgb(s.ColorAbaxial), 0.15 * z);
+                double lobe = !ellipsoid && detail <= 1 ? Math.Pow(cleftT, 1.8) * Math.Cos(5.0 * th) : 0.0;
+                double lipFlare = !ellipsoid && detail == 0 ? 0.14 * Math.Pow(cleftT, 2.2) * (0.65 + 0.35 * Math.Cos(5.0 * th)) : 0.0;
+                double asym = !ellipsoid && detail == 0 ? 0.035 * z * Math.Sin(2.0 * th + 0.7) : 0.0;
+                double scallop = 1.0 + 0.075 * lobe + lipFlare + asym;
+                double zCur = z + (!ellipsoid && detail == 0 ? 0.03 * lobe - 0.055 * Math.Pow(cleftT, 3.0) : 0.025 * lobe);
+                var pos = new Vec3(r * scallop * Math.Cos(th), r * scallop * Math.Sin(th), zCur);
+                var col = Mix(cA, cB, ellipsoid ? 0.15 * z : 0.22 * Math.Pow(z, 1.4));
+                col[0] *= throatLum; col[1] *= throatLum; col[2] *= throatLum;
                 ids[k, j] = m.AddVertex(pos, Vec3.Forward, col[0], col[1], col[2], ShapeRoughAlpha(s), j / (double)R, z, u2x, u2y);
             }
         }
@@ -858,7 +948,7 @@ public static partial class PlantCompiler
         // Base cap (bell only): closes the flower at the pedicel end.
         if (!ellipsoid)
         {
-            int centre = m.AddVertex(Vec3.Zero, -Vec3.Forward, cA[0], cA[1], cA[2], ShapeRoughAlpha(s), 0, 0, u2x, u2y);
+            int centre = m.AddVertex(Vec3.Zero, -Vec3.Forward, cA[0] * 0.72, cA[1] * 0.72, cA[2] * 0.72, ShapeRoughAlpha(s), 0, 0, u2x, u2y);
             for (int j = 0; j < R; j++) m.AddTriangle(centre, ids[0, j], ids[0, (j + 1) % R]);
         }
         m.RecomputeNormals();
